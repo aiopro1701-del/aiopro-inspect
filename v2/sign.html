@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Your estimate</title>
+<style>
+:root{--ink:#15110d;--muted:#6d6257;--line:#e6e0d8;--card:#fff;--bg:#f6f4f1;
+      --gold:#b8863b;--green:#1d7a4c;--r:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:680px;margin:0 auto;padding:0 16px 56px}
+.hdr{border-bottom:2.5px solid var(--ink);padding:22px 0 14px;margin-bottom:6px;
+  display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.biz{font-size:21px;font-weight:800;letter-spacing:-.3px}
+.biz span{display:block;font-size:11px;font-weight:600;color:var(--muted);
+  letter-spacing:.07em;text-transform:uppercase;margin-top:4px}
+.meta{text-align:right;font-size:13px;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:16px;margin:14px 0}
+h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
+  letter-spacing:.08em;margin:26px 0 8px}
+.opt{display:flex;gap:14px;align-items:flex-start;background:var(--card);
+  border:2px solid var(--line);border-radius:var(--r);padding:16px;margin:12px 0;cursor:pointer}
+.opt.on{border-color:var(--green);background:rgba(29,122,76,.05)}
+.opt input{width:26px;height:26px;margin:2px 0 0;flex:none;accent-color:var(--green)}
+.opt .t{font-weight:750;font-size:17px}
+.opt .d{color:var(--muted);font-size:14px;margin-top:5px;white-space:pre-wrap}
+.opt .p{font-weight:800;font-size:19px;margin-top:10px;font-variant-numeric:tabular-nums}
+.bar{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);
+  margin:0 -16px;padding:14px 16px calc(14px + env(safe-area-inset-bottom,0px))}
+.bar .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+.bar .lbl{color:var(--muted);font-size:14px}
+.bar .tot{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
+button{width:100%;min-height:54px;border:0;border-radius:12px;background:var(--ink);
+  color:#fff;font-size:17px;font-weight:700;cursor:pointer}
+button[disabled]{opacity:.4}
+button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
+input[type=text]{width:100%;min-height:52px;padding:12px 14px;font-size:17px;
+  border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
+label.f{display:block;margin:14px 0 0}
+label.f span{display:block;font-size:12px;font-weight:700;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+canvas{width:100%;height:190px;border:1px dashed var(--line);border-radius:12px;
+  background:#fff;touch-action:none;display:block}
+.sm{font-size:12.5px;color:var(--muted);line-height:1.6}
+.done{text-align:center;padding:44px 10px}
+.done .ok{font-size:46px;color:var(--green)}
+.err{background:rgba(179,38,30,.1);border:1px solid rgba(179,38,30,.3);color:#b3261e;
+  border-radius:12px;padding:12px 14px;margin:12px 0;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap" id="root"><div class="card">Loading&hellip;</div></div>
+
+<script src="config.js?v=2"></script>
+<script>
+(function () {
+  'use strict';
+  var root = document.getElementById('root');
+  var share = new URLSearchParams(location.search).get('id') || '';
+  var doc = null, picked = {}, pad = null, strokes = 0;
+
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+    return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
+  function money(n){return '$'+Number(n||0).toLocaleString('en-US',
+    {minimumFractionDigits:2,maximumFractionDigits:2});}
+
+  function rpc(fn,args){
+    return fetch(CONFIG.url+'/rest/v1/rpc/'+fn,{method:'POST',
+      headers:{'Content-Type':'application/json','apikey':CONFIG.key,
+               'Authorization':'Bearer '+CONFIG.key},
+      body:JSON.stringify(args)}).then(function(r){
+      return r.text().then(function(t){
+        var d=null; try{d=t?JSON.parse(t):null;}catch(e){d=t;}
+        if(!r.ok) throw new Error((d&&(d.message||d.hint))||('server said '+r.status));
+        return d;});});
+  }
+
+  function total(){
+    var opts=(doc.payload&&doc.payload.options)||[], s=0;
+    Object.keys(picked).forEach(function(i){ if(picked[i]) s+=Number((opts[i]||{}).price||0); });
+    return s;
+  }
+
+  function render(){
+    var b=doc.brand||{}, pl=doc.payload||{}, opts=pl.options||[];
+    var cust=pl.customer||{};
+    var h='';
+    h+='<div class="hdr"><div class="biz">'+esc(b.name||'')+'<span>'+esc(doc.kind||'estimate')+'</span></div>'+
+       '<div class="meta">'+esc(b.phone||'')+(b.email?'<br>'+esc(b.email):'')+
+       (pl.no?'<br>#'+esc(pl.no):'')+'</div></div>';
+
+    if(cust.name||cust.address){
+      h+='<div class="card"><div style="font-weight:750">'+esc(cust.name||'')+'</div>'+
+         '<div class="sm">'+esc(cust.address||'')+'</div></div>';
+    }
+    if(pl.found){ h+='<h2>What we found</h2><div class="card sm" style="white-space:pre-wrap">'+esc(pl.found)+'</div>'; }
+
+    if(doc.signed_at){
+      h+='<div class="done"><div class="ok">&#10003;</div>'+
+         '<h2 style="margin-top:10px">Signed</h2>'+
+         '<div class="sm">Signed by '+esc(doc.signer_name||'')+'. We will call to book it.</div></div>';
+      root.innerHTML=h; return;
+    }
+
+    h+='<h2>Choose what you would like done</h2>'+
+       '<div class="sm" style="margin-bottom:4px">You can pick more than one. The total updates as you go.</div>';
+    opts.forEach(function(o,i){
+      h+='<label class="opt'+(picked[i]?' on':'')+'" data-i="'+i+'">'+
+           '<input type="checkbox" data-i="'+i+'"'+(picked[i]?' checked':'')+'>'+
+           '<div><div class="t">'+esc(o.title||('Option '+(i+1)))+'</div>'+
+           (o.detail?'<div class="d">'+esc(o.detail)+'</div>':'')+
+           '<div class="p">'+money(o.price)+'</div></div></label>';
+    });
+
+    h+='<h2>Sign</h2><div class="card">'+
+       '<label class="f"><span>Your full name</span><input type="text" id="nm" autocomplete="name"></label>'+
+       '<label class="f"><span>Sign with your finger</span></label>'+
+       '<canvas id="pad"></canvas>'+
+       '<div style="height:8px"></div>'+
+       '<button class="sec" id="clr" type="button">Clear signature</button>'+
+       '<div class="sm" style="margin-top:12px">By signing you accept the options ticked above '+
+       'and the price shown. You will get a copy of this whole page by email.</div>'+
+       '</div><div id="err"></div>';
+
+    h+='<div class="bar"><div class="row"><span class="lbl">Accepted total</span>'+
+       '<span class="tot" id="tot">'+money(total())+'</span></div>'+
+       '<button id="go" type="button">Sign and accept</button></div>';
+
+    root.innerHTML=h;
+    setupPad();
+    document.getElementById('clr').onclick=function(){clearPad();};
+    document.getElementById('go').onclick=submit;
+    [].forEach.call(root.querySelectorAll('input[type=checkbox]'),function(cb){
+      cb.onchange=function(){
+        picked[cb.getAttribute('data-i')]=cb.checked;
+        cb.closest('.opt').classList.toggle('on',cb.checked);
+        document.getElementById('tot').textContent=money(total());
+      };
+    });
+  }
+
+  function setupPad(){
+    var c=document.getElementById('pad');
+    var r=c.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+    c.width=r.width*dpr; c.height=r.height*dpr;
+    var x=c.getContext('2d'); x.scale(dpr,dpr);
+    x.lineWidth=2.6; x.lineCap='round'; x.lineJoin='round'; x.strokeStyle='#15110d';
+    pad={el:c,ctx:x}; strokes=0;
+    var drawing=false;
+    function pos(e){var b=c.getBoundingClientRect();
+      var t=e.touches?e.touches[0]:e; return {x:t.clientX-b.left,y:t.clientY-b.top};}
+    function down(e){drawing=true;strokes++;var p=pos(e);x.beginPath();x.moveTo(p.x,p.y);e.preventDefault();}
+    function move(e){if(!drawing)return;var p=pos(e);x.lineTo(p.x,p.y);x.stroke();e.preventDefault();}
+    function up(){drawing=false;}
+    c.addEventListener('mousedown',down); c.addEventListener('mousemove',move);
+    window.addEventListener('mouseup',up);
+    c.addEventListener('touchstart',down,{passive:false});
+    c.addEventListener('touchmove',move,{passive:false});
+    c.addEventListener('touchend',up);
+  }
+  function clearPad(){ if(!pad)return; pad.ctx.clearRect(0,0,pad.el.width,pad.el.height); strokes=0; }
+
+  function submit(){
+    var err=document.getElementById('err');
+    err.innerHTML='';
+    var name=(document.getElementById('nm').value||'').trim();
+    var chosen=Object.keys(picked).filter(function(i){return picked[i];}).map(Number).sort();
+    if(!chosen.length){ err.innerHTML='<div class="err">Tick at least one option first.</div>'; return; }
+    if(name.length<2){ err.innerHTML='<div class="err">Please put your full name in.</div>'; return; }
+    if(strokes===0){ err.innerHTML='<div class="err">Please sign in the box.</div>'; return; }
+
+    var go=document.getElementById('go');
+    go.disabled=true; go.textContent='Sending…';
+    rpc('v2_doc_public_sign',{p_share:share,p_name:name,
+        p_choices:chosen,p_signature:pad.el.toDataURL('image/png'),
+        p_date:new Date().toISOString().slice(0,10)})
+      .then(function(){ doc.signed_at=new Date().toISOString(); doc.signer_name=name; render(); })
+      .catch(function(e){ go.disabled=false; go.textContent='Sign and accept';
+        err.innerHTML='<div class="err">'+esc(e.message)+'</div>'; });
+  }
+
+  if(!share){ root.innerHTML='<div class="card">This link is missing its document.</div>'; return; }
+  rpc('v2_doc_public_get',{p_share:share})
+    .then(function(d){ doc=d; render(); })
+    .catch(function(e){ root.innerHTML='<div class="card">'+esc(e.message)+'</div>'; });
+})();
+</script>
+</body>
+</html>
