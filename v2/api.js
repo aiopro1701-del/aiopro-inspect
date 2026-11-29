@@ -1,0 +1,84 @@
+/* The only place that talks to the backend. Every screen goes through here, so
+   there is one answer to "where did this number come from". */
+(function (global) {
+  'use strict';
+
+  var KEY_STORE = 'aio2.key';
+
+  function deviceKey() {
+    try { return localStorage.getItem(KEY_STORE) || ''; } catch (e) { return ''; }
+  }
+  function setDeviceKey(k) {
+    try { localStorage.setItem(KEY_STORE, k || ''); } catch (e) {}
+  }
+  function hasKey() { return deviceKey().length >= 16; }
+
+  function rpc(fn, args) {
+    var cfg = global.CONFIG;
+    return fetch(cfg.url + '/rest/v1/rpc/v2_' + fn, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': cfg.key,
+        'Authorization': 'Bearer ' + cfg.key
+      },
+      body: JSON.stringify(args || {})
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var data = null;
+        try { data = t ? JSON.parse(t) : null; } catch (e) { data = t; }
+        if (!r.ok) {
+          var msg = (data && (data.message || data.hint)) || ('the server said ' + r.status);
+          /* A bad key is the one error worth naming plainly: it means this
+             phone was never paired, or its pairing was revoked. */
+          if (/bad key|no key/i.test(String(msg))) {
+            var err = new Error('This phone is not set up yet.');
+            err.needsPairing = true;
+            throw err;
+          }
+          throw new Error(msg);
+        }
+        return data;
+      });
+    });
+  }
+
+  var API = {
+    deviceKey: deviceKey,
+    setDeviceKey: setDeviceKey,
+    hasKey: hasKey,
+    rpc: rpc,
+
+    me: function () { return rpc('me', { p_key: deviceKey() }); },
+
+    closings: function (from, to) {
+      return rpc('closings_for', { p_key: deviceKey(), p_from: from || null, p_to: to || null });
+    },
+
+    jobs: function (from, to) {
+      return rpc('jobs_for', { p_key: deviceKey(), p_from: from || null, p_to: to || null });
+    },
+
+    saveClosing: function (payload) {
+      return rpc('closing_put', { p_key: deviceKey(), p_payload: payload });
+    },
+
+    payLines: function (person, from, to) {
+      return rpc('pay_lines', { p_key: deviceKey(), p_person: person || null, p_from: from, p_to: to });
+    },
+
+    paySummary: function (person, from, to) {
+      return rpc('pay_summary', { p_key: deviceKey(), p_person: person || null, p_from: from, p_to: to });
+    },
+
+    customerSearch: function (q) {
+      return rpc('customer_search', { p_key: deviceKey(), p_q: q });
+    },
+
+    customerHistory: function (id) {
+      return rpc('customer_history', { p_key: deviceKey(), p_customer: id });
+    }
+  };
+
+  global.API = API;
+})(window);

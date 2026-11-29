@@ -1,0 +1,9 @@
+{
+  "name": "AIO Pro",
+  "short_name": "AIO Pro",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#15110d",
+  "theme_color": "#15110d",
+  "icons": []
+}

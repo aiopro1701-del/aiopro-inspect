@@ -1,0 +1,106 @@
+/* Built for a phone held in one hand, outdoors, often in gloves. Large targets,
+   strong contrast, nothing decorative competing with the job in front of him. */
+:root{
+  --bg:#f6f4f1; --card:#fff; --ink:#15110d; --muted:#6d6257;
+  --line:#e6e0d8; --gold:#b8863b; --green:#1d7a4c; --red:#b3261e;
+  --tap:52px; --r:14px;
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#15110d; --card:#1f1a15; --ink:#f4efe8; --muted:#a79b8c;
+    --line:#2e261e; --gold:#d9a559;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#15110d; --card:#1f1a15; --ink:#f4efe8; --muted:#a79b8c;
+  --line:#2e261e; --gold:#d9a559;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  padding-bottom:calc(68px + var(--safe-b));
+  overscroll-behavior-y:contain;
+}
+.wrap{max-width:720px;margin:0 auto;padding:0 16px}
+
+header.top{
+  position:sticky;top:0;z-index:20;background:var(--bg);
+  border-bottom:1px solid var(--line);
+}
+header.top .wrap{display:flex;align-items:center;gap:12px;height:56px}
+header.top h1{font-size:18px;font-weight:800;margin:0;letter-spacing:-.3px}
+header.top .sub{font-size:12px;color:var(--muted);margin-left:auto}
+
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:14px;margin:12px 0;
+}
+.card.tap{cursor:pointer}
+.card.tap:active{transform:scale(.995)}
+.row{display:flex;align-items:center;gap:12px}
+.row .grow{flex:1;min-width:0}
+.t{font-weight:700;font-size:16px}
+.s{font-size:13px;color:var(--muted)}
+.ellipsis{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.pill{
+  display:inline-block;font-size:11px;font-weight:800;letter-spacing:.05em;
+  text-transform:uppercase;padding:3px 8px;border-radius:999px;
+  background:var(--line);color:var(--muted)
+}
+.pill.ok{background:rgba(29,122,76,.14);color:var(--green)}
+.pill.warn{background:rgba(184,134,59,.16);color:var(--gold)}
+.pill.bad{background:rgba(179,38,30,.12);color:var(--red)}
+
+.btn{
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  min-height:var(--tap);padding:0 18px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-size:16px;font-weight:700;
+  width:100%;cursor:pointer;
+}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.good{background:var(--green);color:#fff;border-color:var(--green)}
+.btn.ghost{background:transparent}
+.btn+.btn{margin-top:10px}
+.btns2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btns2 .btn+.btn{margin-top:0}
+
+label.f{display:block;margin:14px 0 0}
+label.f span{display:block;font-size:12px;font-weight:700;color:var(--muted);
+  text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+input,select,textarea{
+  width:100%;min-height:var(--tap);padding:12px 14px;font-size:17px;
+  border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);
+}
+textarea{min-height:96px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--gold);outline-offset:-1px}
+
+nav.tabs{
+  position:fixed;left:0;right:0;bottom:0;z-index:30;
+  background:var(--card);border-top:1px solid var(--line);
+  padding-bottom:var(--safe-b);
+}
+nav.tabs .wrap{display:flex}
+nav.tabs button{
+  flex:1;border:0;background:transparent;color:var(--muted);
+  padding:10px 4px;font-size:11px;font-weight:700;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px;min-height:64px;
+  justify-content:center;
+}
+nav.tabs button.on{color:var(--ink)}
+nav.tabs .ic{font-size:21px;line-height:1}
+
+.empty{text-align:center;color:var(--muted);padding:48px 16px;font-size:15px}
+.err{background:rgba(179,38,30,.1);border:1px solid rgba(179,38,30,.3);
+  color:var(--red);border-radius:12px;padding:12px 14px;margin:12px 0;font-size:14px}
+.money{font-variant-numeric:tabular-nums;font-weight:800}
+.sum{margin-top:8px}
+.sum div{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
+.sum div:last-child{border-bottom:0}
+.sum div.total{border-top:2px solid var(--ink);border-bottom:0;margin-top:6px;
+  padding-top:11px;font-size:19px;font-weight:800}
+.hd{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;
+  letter-spacing:.08em;margin:22px 0 2px}
