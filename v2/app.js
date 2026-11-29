@@ -422,9 +422,17 @@
   }
 
   /* ---------- plumbing ---------- */
-  function isOffice() {
-    return !!(state.me && (state.me.role === 'owner' || state.me.role === 'office'));
-  }
+  function role() { return (state.me && state.me.role) || 'tech'; }
+  function isOffice() { var r = role(); return r === 'owner' || r === 'office'; }
+
+  /* Who sees what. The crew get two tabs, because every extra one is a thing to
+     get lost in. The office runs the day but money stays with the owner. */
+  var TABS = {
+    owner:  { today: 1, calls: 1, people: 1, pay: 1, more: 1 },
+    office: { today: 1, calls: 1, people: 1, more: 1 },
+    tech:   { today: 1, pay: 1 }
+  };
+  function allowed() { return TABS[role()] || TABS.tech; }
 
   function gate(e) {
     if (e && e.needsPairing) { pairScreen(); return; }
@@ -435,14 +443,11 @@
     [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === state.tab);
     });
-    /* The crew get two tabs. Every extra one is a thing to get lost in. */
-    var office = isOffice();
-    var crewTabs = { today: 1, pay: 1 };
+    var ok = allowed();
     [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
-      var t = b.getAttribute('data-tab');
-      b.style.display = (office || crewTabs[t]) ? '' : 'none';
+      b.style.display = ok[b.getAttribute('data-tab')] ? '' : 'none';
     });
-    if (!office && !crewTabs[state.tab]) state.tab = 'today';
+    if (!ok[state.tab]) state.tab = 'today';
     if (!API.hasKey()) { pairScreen(); return; }
     if (state.tab === 'today') todayScreen();
     else if (state.tab === 'calls') callsScreen();
