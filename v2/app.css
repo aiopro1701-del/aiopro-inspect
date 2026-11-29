@@ -264,3 +264,13 @@ button.lnk{background:none;border:0;cursor:pointer}
 .dayrow span{font-size:15px;font-weight:750}
 .dayrow i{font-style:normal;font-size:12px;color:var(--muted)}
 .boardc{cursor:pointer}
+
+/* the crew */
+.card.off{opacity:.55}
+.keyrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.keybox{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:16px;
+  background:var(--green-wash);color:var(--green-ink);border-radius:10px;
+  padding:14px;margin:14px 0;word-break:break-all;user-select:all}
+.asbar{background:var(--green-wash);color:var(--green-ink);border-radius:10px;
+  padding:10px 14px;margin:2px 0 14px;font-size:14px;font-weight:600;
+  display:flex;justify-content:space-between;align-items:center;gap:10px}

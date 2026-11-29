@@ -895,6 +895,83 @@
     return p.then(function () { chaseScreen(); });
   }
 
+  /* ---------- the crew ----------
+     Who works here, what they can open, and what they have done. The key
+     itself is shown once and then it is gone; what is kept is only its
+     fingerprint. */
+  function crewScreen() {
+    titleEl.textContent = 'My crew';
+    loading('your crew');
+    API.crewAdmin().then(function (rows) {
+      var html = '';
+      (rows || []).forEach(function (p) {
+        var live = (p.keys || []).filter(function (k) { return k.active; });
+        html += '<div class="card' + (p.active ? '' : ' off') + '">' +
+          '<div class="row"><div class="grow">' +
+            '<div class="t">' + esc(p.name) + '</div>' +
+            '<div class="tl-meta">' + esc(p.role) +
+              (Number(p.rate) ? ' \u00b7 ' + Math.round(Number(p.rate) * 100) + '%' : '') +
+              ' \u00b7 ' + p.jobs + ' jobs \u00b7 ' + p.closings + ' closings</div>' +
+          '</div>' +
+          (p.active ? '' : '<span class="pill quiet">off</span>') +
+          '</div>';
+
+        if (live.length) {
+          live.forEach(function (k) {
+            html += '<div class="keyrow"><div class="grow">' +
+              '<div class="s">' + esc(k.label || 'phone') + '</div>' +
+              '<div class="tl-meta">added ' + esc(k.added || '') +
+                (k.seen ? ' \u00b7 last used ' + esc(String(k.seen).slice(0, 10)) : ' \u00b7 never used') + '</div>' +
+              '</div><button class="lnk danger" data-act="key-off" data-id="' + esc(k.id) + '">Take it back</button></div>';
+          });
+        } else {
+          html += '<div class="keyrow"><div class="s grow">No phone set up</div></div>';
+        }
+
+        html += '<div class="tl-act">' +
+          '<button class="lnk" data-act="key-new" data-id="' + esc(p.id) + '">Give a key</button>' +
+          (p.role === 'tech' ? '<button class="lnk" data-act="see-as" data-id="' + esc(p.id) +
+            '" data-name="' + esc(p.name) + '">Open his app</button>' : '') +
+          '</div></div>';
+      });
+      html += '<div class="actions"><button class="btn ghost" data-act="back">Back</button></div>';
+      show(html);
+    }).catch(gate);
+  }
+
+  /* The key is on screen once. If he loses it, he gets a new one. */
+  function keyShown(r) {
+    titleEl.textContent = 'A key for ' + (r.person || '');
+    show('<div class="card">' +
+        '<div class="t">' + esc(r.person || '') + '</div>' +
+        '<div class="s">Send him this once. It will not be shown again \u2014 ' +
+          'the system keeps only a fingerprint of it, never the key.</div>' +
+        '<div class="keybox" id="kb">' + esc(r.key) + '</div>' +
+        '<button class="btn" data-act="key-copy">Copy it</button>' +
+      '</div>' +
+      '<div class="actions"><button class="btn ghost" data-act="go-crew">Done</button></div>');
+  }
+
+  function seeAs(id, name) {
+    state.asPerson = id; state.asName = name;
+    titleEl.textContent = name;
+    loading(name + '\u2019s day');
+    var d = today();
+    API.viewAs(id, 'day', d, d).then(function (jobs) {
+      var html = '<div class="asbar">You are looking at ' + esc(name) +
+        '\u2019s app <button class="lnk" data-act="as-off">Stop</button></div>' +
+        '<div class="dayhead"><div class="dh-day">' + esc(pretty(d)) + '</div>' +
+        '<div class="dh-n">' + (jobs || []).length +
+        ((jobs || []).length === 1 ? ' job' : ' jobs') + '</div></div>';
+      if (!jobs || !jobs.length) html += '<div class="empty">Nothing booked for him today.</div>';
+      else { html += '<div class="timeline">'; jobs.forEach(function (j) { html += timelineCard(j); }); html += '</div>'; }
+      html += '<div class="actions">' +
+        '<button class="btn quiet" data-act="as-docs">His estimates</button>' +
+        '<button class="btn ghost" data-act="go-crew">Back to the crew</button></div>';
+      show(html);
+    }).catch(gate);
+  }
+
   /* ---------- more ---------- */
   /* Five tabs is the most a thumb should have to choose between. Everything
      that is not daily lives one tap in from here. */
@@ -907,6 +984,7 @@
         '<div class="s">' + esc(m.role || '') + ' &middot; ' + esc((m.brand && m.brand.name) || '') + '</div>' +
       '</div>' +
       (owner ? '<button class="btn" data-act="go-pay">The money</button>' : '') +
+      (owner ? '<button class="btn" data-act="go-crew">My crew</button>' : '') +
       '<button class="btn" data-act="go-chase">Waiting on an answer</button>' +
       '<button class="btn" data-act="go-calls">Calls to return</button>' +
       '<button class="btn" data-act="alljobs">The whole board</button>' +
@@ -1001,6 +1079,45 @@
     else if (a === 'go-pay') payScreen();
     else if (a === 'go-chase') chaseScreen();
     else if (a === 'job-save') jobSave();
+    else if (a === 'go-crew') { state.asPerson = null; crewScreen(); }
+    else if (a === 'key-new') {
+      act.disabled = true; act.textContent = '\u2026';
+      API.issueKey(act.getAttribute('data-id')).then(keyShown)
+        .catch(function (e) { act.disabled = false; act.textContent = 'Give a key'; alert(e.message); });
+    }
+    else if (a === 'key-off') {
+      if (!confirm('Take this key back? That phone stops working straight away.')) return;
+      act.disabled = true;
+      API.revokeKey(act.getAttribute('data-id')).then(crewScreen)
+        .catch(function (e) { act.disabled = false; alert(e.message); });
+    }
+    else if (a === 'key-copy') {
+      var kb = document.getElementById('kb'), v = kb ? kb.textContent : '';
+      var ok = function () { act.textContent = 'Copied'; };
+      if (navigator.clipboard) navigator.clipboard.writeText(v).then(ok, function () { prompt('Copy this:', v); });
+      else prompt('Copy this:', v);
+    }
+    else if (a === 'see-as') seeAs(act.getAttribute('data-id'), act.getAttribute('data-name'));
+    else if (a === 'as-off') { state.asPerson = null; render(); }
+    else if (a === 'as-docs') {
+      loading('his estimates');
+      API.viewAs(state.asPerson, 'docs').then(function (rows) {
+        var html = '<div class="asbar">' + esc(state.asName) +
+          '\u2019s estimates <button class="lnk" data-act="as-off">Stop</button></div>';
+        if (!rows || !rows.length) html += '<div class="empty">He has none.</div>';
+        else rows.forEach(function (d) {
+          var w = estWhere(d);
+          html += '<div class="card"><div class="row"><div class="grow">' +
+            '<div class="t ellipsis">' + esc(d.customer || d.number) + '</div>' +
+            '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
+            '<div class="tl-meta">' + esc(d.number || '') + '</div></div>' +
+            '<div class="estright"><div class="estsum">' + estMoney(d.total) + '</div>' +
+            '<span class="pill ' + w.cls + '">' + w.txt + '</span></div></div></div>';
+        });
+        html += '<div class="actions"><button class="btn ghost" data-act="go-crew">Back to the crew</button></div>';
+        show(html);
+      }).catch(gate);
+    }
     else if (a === 'chase-won' || a === 'chase-lost') {
       act.disabled = true; act.textContent = '\u2026';
       chaseSet(a, act.getAttribute('data-id'), act.getAttribute('data-doc') === '1')
