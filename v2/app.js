@@ -517,6 +517,26 @@
     }).catch(gate);
   }
 
+  /* Nobody should have to refresh this app by hand. It watches for a newer
+     build and swaps itself over when the screen is idle. */
+  var upBusy = false;
+  function checkBuild() {
+    if (upBusy || document.hidden) return;
+    upBusy = true;
+    fetch('build.txt?z=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (t) {
+        upBusy = false;
+        if (!t) return;
+        var live = t.trim();
+        if (live && window.AIO_BUILD && live !== window.AIO_BUILD) location.reload();
+      })
+      .catch(function () { upBusy = false; });
+  }
+  setInterval(checkBuild, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) checkBuild(); });
+  window.addEventListener('online', checkBuild);
+
   /* The lists used to be pulled once and never again. Come back to the app and
      it checks for itself. */
   document.addEventListener('visibilitychange', function () {
