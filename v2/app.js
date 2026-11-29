@@ -74,7 +74,8 @@
         jobs.forEach(function (j) { html += jobCard(j); });
       }
       html += '<div class="hd">Money</div>' +
-              '<button class="btn primary" data-act="newclosing">Close a job</button>';
+              '<button class="btn primary" data-act="newclosing">Close a job</button>' +
+              '<button class="btn ghost" data-act="alljobs">All my jobs</button>';
       show(html);
     }).catch(gate);
   }
@@ -110,6 +111,62 @@
       order.sort().forEach(function (d) {
         html += '<div class="hd">' + (d === 'unscheduled' ? 'No date yet' : esc(pretty(d))) + '</div>';
         byDay[d].forEach(function (j) { html += jobCard(j); });
+      });
+      show(html);
+    }).catch(gate);
+  }
+
+
+  /* ---------- calls ---------- */
+  var MOOD = {
+    angry:    ['bad',  'angry'],
+    stressed: ['bad',  'stressed'],
+    worried:  ['warn', 'worried'],
+    calm:     ['ok',   'calm'],
+    happy:    ['ok',   'happy'],
+    unclear:  ['',     'unclear']
+  };
+
+  function ago(ts) {
+    if (!ts) return '';
+    var m = Math.max(0, Math.round((Date.now() - new Date(ts).getTime()) / 60000));
+    if (m < 60) return m + 'm ago';
+    var h = Math.round(m / 60);
+    if (h < 48) return h + 'h ago';
+    return Math.round(h / 24) + 'd ago';
+  }
+
+  function callsScreen() {
+    titleEl.textContent = 'Calls';
+    loading('the queue');
+    API.callQueue().then(function (rows) {
+      if (!rows || !rows.length) {
+        show('<div class="empty">Nobody waiting on a call back.</div>' +
+             '<div class="card"><div class="s">Calls land here the moment they come in, ' +
+             'with a read on how the customer sounded. The one who needs you most sits at the top.</div></div>');
+        return;
+      }
+      var html = '<div class="hd">' + rows.length + ' waiting &middot; most pressing first</div>';
+      rows.forEach(function (c) {
+        var mood = MOOD[c.mood] || ['', c.mood || ''];
+        html += '<div class="card" data-call="' + esc(c.id) + '">' +
+          '<div class="row">' +
+            '<div class="grow">' +
+              '<div class="t ellipsis">' + esc(c.customer_name || c.from_e164 || 'Unknown') + '</div>' +
+              '<div class="s ellipsis">' + esc(c.address || c.from_e164 || '') + '</div>' +
+            '</div>' +
+            (mood[1] ? '<span class="pill ' + mood[0] + '">' + esc(mood[1]) + '</span>' : '') +
+          '</div>' +
+          (c.summary ? '<div class="s" style="margin-top:8px">' + esc(c.summary) + '</div>' : '') +
+          '<div class="s" style="margin-top:6px">' + esc(ago(c.started_at)) +
+            (c.answered === false ? ' &middot; never answered' : '') +
+            (c.intent ? ' &middot; ' + esc(c.intent) : '') + '</div>' +
+          '<div style="height:12px"></div>' +
+          '<div class="btns2">' +
+            '<a class="btn good" href="tel:' + esc(tel(c.from_e164)) + '">Call back</a>' +
+            '<button class="btn" data-act="handled" data-id="' + esc(c.id) + '">Done</button>' +
+          '</div>' +
+        '</div>';
       });
       show(html);
     }).catch(gate);
@@ -306,8 +363,13 @@
     [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === state.tab);
     });
+    var office = state.me && (state.me.role === 'owner' || state.me.role === 'office');
+    var ct = document.getElementById('tab-calls');
+    if (ct) ct.style.display = office ? '' : 'none';
+    if (!office && state.tab === 'calls') state.tab = 'today';
     if (!API.hasKey()) { pairScreen(); return; }
     if (state.tab === 'today') todayScreen();
+    else if (state.tab === 'calls') callsScreen();
     else if (state.tab === 'jobs') jobsScreen();
     else if (state.tab === 'people') peopleScreen();
     else if (state.tab === 'pay') payScreen();
@@ -326,6 +388,13 @@
     var a = act.getAttribute('data-act');
     if (a === 'retry') render();
     else if (a === 'back') render();
+    else if (a === 'alljobs') jobsScreen();
+    else if (a === 'handled') {
+      var id = act.getAttribute('data-id');
+      act.disabled = true; act.textContent = '\u2026';
+      API.callHandle(id).then(function () { callsScreen(); })
+        .catch(function (e) { act.disabled = false; act.textContent = 'Done'; alert(e.message); });
+    }
     else if (a === 'newclosing') closingForm();
     else if (a === 'saveclosing') saveClosing();
     else if (a === 'theme') {

@@ -71,6 +71,12 @@
       return rpc('pay_summary', { p_key: deviceKey(), p_person: person || null, p_from: from, p_to: to });
     },
 
+    callQueue: function () { return rpc('call_queue', { p_key: deviceKey(), p_limit: 60 }); },
+
+    callHandle: function (id, note) {
+      return rpc('call_handle', { p_key: deviceKey(), p_call: id, p_note: note || null });
+    },
+
     customerSearch: function (q) {
       return rpc('customer_search', { p_key: deviceKey(), p_q: q });
     },
