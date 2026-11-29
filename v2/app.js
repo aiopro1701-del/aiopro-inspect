@@ -103,6 +103,7 @@
       html += '<div class="actions">' +
         '<button class="btn primary" data-act="book">I booked a job</button>' +
         '<button class="btn" data-act="newclosing">Close a job</button>' +
+        '<button class="btn" data-act="est-new">Write an estimate</button>' +
         '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
         (office ? '<button class="btn quiet" data-act="alljobs">The whole board</button>' : '') +
         '</div>';
@@ -427,6 +428,208 @@
     });
   }
 
+  /* ---------- estimates ----------
+     The estimate is where the money is won or lost, so it gets room: what we
+     found, the options the customer may choose from, and a signature page
+     that updates its own total as he ticks. */
+
+  function estMoney(n) {
+    var v = Number(n || 0);
+    return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function estWhere(d) {
+    if (d.signed_at) return { cls: 'ok', txt: 'signed' };
+    if (d.opened_at) return { cls: 'warn', txt: 'opened' + (d.open_count > 1 ? ' ×' + d.open_count : '') };
+    if (d.sent_at) return { cls: '', txt: 'sent' };
+    return { cls: 'quiet', txt: 'draft' };
+  }
+
+  function estimatesScreen(q) {
+    titleEl.textContent = 'Estimates';
+    loading('your estimates');
+    API.docs(q).then(function (rows) {
+      rows = rows || [];
+      var html = '<div class="searchrow">' +
+        '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(q || '') + '"></div>' +
+        '<button class="btn primary" data-act="est-new">Write an estimate</button>';
+
+      if (!rows.length) {
+        html += '<div class="empty">' + (q ? 'Nothing matches that.' : 'No estimates yet.') + '</div>';
+      } else {
+        html += '<div class="hd">' + rows.length + (rows.length === 1 ? ' estimate' : ' estimates') + '</div>';
+        rows.forEach(function (d) {
+          var w = estWhere(d);
+          html += '<div class="card tap" data-doc="' + esc(d.id) + '">' +
+            '<div class="row"><div class="grow">' +
+              '<div class="t ellipsis">' + esc(d.customer || d.number || 'Estimate') + '</div>' +
+              '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
+              '<div class="tl-meta">' + esc(d.number || '') +
+                (d.by ? ' · ' + esc(d.by) : '') +
+                (d.signer ? ' · ' + esc(d.signer) : '') + '</div>' +
+            '</div>' +
+            '<div class="estright"><div class="estsum">' + estMoney(d.total) + '</div>' +
+              '<span class="pill ' + w.cls + '">' + w.txt + '</span></div>' +
+            '</div></div>';
+        });
+      }
+      show(html);
+    }).catch(gate);
+  }
+
+  /* the one being written, held here so a half-written estimate survives a
+     tap away and back */
+  var estDraft = null;
+
+  function estBlank() {
+    return { id: '', customer: { name: '', address: '', phone: '', email: '' },
+             found: '', options: [{ title: '', detail: '', price: '' }] };
+  }
+
+  function estimateForm(d) {
+    estDraft = d || estDraft || estBlank();
+    titleEl.textContent = estDraft.id ? 'Estimate' : 'New estimate';
+    var c = estDraft.customer || {};
+    var h = '<div class="card">' +
+      '<label class="f"><span>Customer</span><input id="e_name" type="text" value="' + esc(c.name || '') + '"></label>' +
+      '<label class="f"><span>Address</span><input id="e_addr" type="text" value="' + esc(c.address || '') + '"></label>' +
+      '<div class="btns2">' +
+        '<label class="f" style="margin:0"><span>Phone</span><input id="e_phone" type="tel" inputmode="tel" value="' + esc(c.phone || '') + '"></label>' +
+        '<label class="f" style="margin:0"><span>Email</span><input id="e_email" type="email" inputmode="email" value="' + esc(c.email || '') + '"></label>' +
+      '</div>' +
+      '<label class="f"><span>What we found</span><textarea id="e_found" rows="4" placeholder="Plain words. What is wrong, why it happened, what happens if it waits.">' + esc(estDraft.found || '') + '</textarea></label>' +
+      '</div>';
+
+    h += '<div class="hd">What he can choose from</div>';
+    (estDraft.options || []).forEach(function (o, i) {
+      h += '<div class="card opt-edit">' +
+        '<div class="row"><div class="grow"><div class="optno">Option ' + (i + 1) + '</div></div>' +
+          ((estDraft.options.length > 1)
+            ? '<button class="lnk danger" data-act="est-del-opt" data-i="' + i + '">Remove</button>' : '') +
+        '</div>' +
+        '<label class="f"><span>What it is</span><input class="e_o_title" data-i="' + i + '" type="text" value="' + esc(o.title || '') + '"></label>' +
+        '<label class="f"><span>What it covers</span><textarea class="e_o_detail" data-i="' + i + '" rows="3">' + esc(o.detail || '') + '</textarea></label>' +
+        '<label class="f"><span>Price</span><input class="e_o_price" data-i="' + i + '" type="number" inputmode="decimal" step="0.01" value="' + esc(o.price === 0 || o.price ? o.price : '') + '"></label>' +
+        '</div>';
+    });
+    h += '<button class="btn quiet" data-act="est-add-opt">Add another option</button>';
+
+    h += '<div class="esttotal"><span>If he takes everything</span><b id="e_total">' + estMoney(estTotalOf(estDraft)) + '</b></div>';
+    h += '<div class="actions">' +
+      '<button class="btn primary" data-act="est-save">Save</button>' +
+      (estDraft.id ? '<button class="btn" data-act="est-send">Send it to him to sign</button>' : '') +
+      '<button class="btn ghost" data-act="est-list">Back</button>' +
+      '</div>';
+    show(h);
+  }
+
+  function estTotalOf(d) {
+    return (d.options || []).reduce(function (s, o) { return s + (Number(o.price) || 0); }, 0);
+  }
+
+  function estRead() {
+    function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+    var opts = [];
+    [].forEach.call(document.querySelectorAll('.e_o_title'), function (el, i) {
+      var det = document.querySelectorAll('.e_o_detail')[i];
+      var pr = document.querySelectorAll('.e_o_price')[i];
+      opts.push({ title: el.value, detail: det ? det.value : '', price: pr ? pr.value : '' });
+    });
+    return {
+      id: estDraft && estDraft.id ? estDraft.id : '',
+      customer: { name: v('e_name'), address: v('e_addr'), phone: v('e_phone'), email: v('e_email') },
+      found: v('e_found'),
+      options: opts
+    };
+  }
+
+  function estSave(then) {
+    var d = estRead();
+    if (!d.customer.name && !d.customer.address) { alert('Put a name or an address on it.'); return; }
+    var priced = d.options.filter(function (o) { return o.title || Number(o.price); });
+    if (!priced.length) { alert('An estimate needs at least one option with a price.'); return; }
+    d.options = priced;
+    var btn = document.querySelector('[data-act="est-save"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    API.saveDoc({ id: d.id, kind: 'estimate', title: d.customer.name,
+                  payload: { customer: d.customer, found: d.found, options: d.options } })
+      .then(function (r) {
+        estDraft = { id: r.id, share_id: r.share_id, number: r.number,
+                     customer: d.customer, found: d.found, options: d.options };
+        if (then) then(estDraft); else estimateForm(estDraft);
+      })
+      .catch(function (e) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
+        alert(e.message);
+      });
+  }
+
+  function estLink(d) {
+    return location.origin + location.pathname.replace(/[^/]*$/, '') + 'sign.html?d=' + encodeURIComponent(d.share_id);
+  }
+
+  function estSendSheet(d) {
+    titleEl.textContent = 'Send it';
+    var url = estLink(d);
+    var c = d.customer || {};
+    var msg = (c.name ? c.name.split(' ')[0] + ', ' : '') +
+      'here is your estimate from AIO Pro Chimney. You can read it and sign it on your phone: ' + url;
+    show('<div class="card">' +
+        '<div class="t">' + esc(d.number || 'Estimate') + ' · ' + estMoney(estTotalOf(d)) + '</div>' +
+        '<div class="s">' + esc(c.name || '') + (c.address ? ' · ' + esc(c.address) : '') + '</div>' +
+        '<div style="height:14px"></div>' +
+        '<label class="f"><span>What he gets</span><textarea id="e_msg" rows="4">' + esc(msg) + '</textarea></label>' +
+      '</div>' +
+      '<div class="actions">' +
+        (c.phone ? '<a class="btn primary" data-act="est-mark" href="sms:' + esc(tel(c.phone)) + '?&body=' + encodeURIComponent(msg) + '">Text it to him</a>' : '') +
+        (c.email ? '<a class="btn" data-act="est-mark" href="mailto:' + esc(c.email) + '?subject=' + encodeURIComponent('Your estimate ' + (d.number || '')) + '&body=' + encodeURIComponent(msg) + '">Email it</a>' : '') +
+        '<button class="btn" data-act="est-copy">Copy the link</button>' +
+        '<a class="btn quiet" href="' + esc(url) + '" target="_blank" rel="noopener">See what he sees</a>' +
+        '<button class="btn ghost" data-act="est-list">Done</button>' +
+      '</div>');
+    state.sendingDoc = d;
+  }
+
+  function estOpen(id) {
+    loading('the estimate');
+    API.doc(id).then(function (d) {
+      var pl = d.payload || {};
+      estDraft = { id: d.id, share_id: d.share_id, number: d.number,
+                   customer: pl.customer || {}, found: pl.found || '',
+                   options: pl.options || [] };
+      if (d.signed_at) { estSigned(d); return; }
+      estimateForm(estDraft);
+    }).catch(gate);
+  }
+
+  /* Once he has signed it, it stops being a draft and becomes a record. */
+  function estSigned(d) {
+    titleEl.textContent = d.number || 'Signed';
+    var pl = d.payload || {}, opts = pl.options || [], picked = d.choices || [];
+    var took = 0;
+    var rows = opts.map(function (o, i) {
+      var on = picked.indexOf(i) >= 0 || picked.indexOf(String(i)) >= 0;
+      if (on) took += Number(o.price) || 0;
+      return '<div class="row signrow' + (on ? ' on' : '') + '">' +
+        '<div class="grow"><div class="t">' + esc(o.title || ('Option ' + (i + 1))) + '</div>' +
+        (o.detail ? '<div class="s">' + esc(o.detail) + '</div>' : '') + '</div>' +
+        '<div class="estsum">' + estMoney(o.price) + '</div></div>';
+    }).join('');
+    show('<div class="card">' +
+        '<span class="pill ok">signed</span>' +
+        '<div class="t" style="margin-top:8px">' + esc((pl.customer || {}).name || '') + '</div>' +
+        '<div class="s">' + esc((pl.customer || {}).address || '') + '</div>' +
+        '<div class="tl-meta">Signed by ' + esc(d.signer_name || '') + ' on ' + esc(String(d.signed_at || '').slice(0, 10)) + '</div>' +
+      '</div>' +
+      '<div class="hd">What he took</div><div class="card">' + rows + '</div>' +
+      '<div class="esttotal"><span>Accepted</span><b>' + estMoney(took) + '</b></div>' +
+      (d.signature ? '<div class="hd">His signature</div><div class="card"><img class="sigimg" src="' + esc(d.signature) + '" alt="signature"></div>' : '') +
+      '<div class="actions">' +
+        '<a class="btn quiet" href="' + esc(estLink(d)) + '" target="_blank" rel="noopener">Open the signed page</a>' +
+        '<button class="btn ghost" data-act="est-list">Back</button>' +
+      '</div>');
+  }
+
   /* ---------- more ---------- */
   function moreScreen() {
     titleEl.textContent = 'More';
@@ -446,9 +649,9 @@
   /* Who sees what. The crew get two tabs, because every extra one is a thing to
      get lost in. The office runs the day but money stays with the owner. */
   var TABS = {
-    owner:  { today: 1, calls: 1, people: 1, pay: 1, more: 1 },
-    office: { today: 1, calls: 1, people: 1, more: 1 },
-    tech:   { today: 1, pay: 1 }
+    owner:  { today: 1, estimates: 1, people: 1, pay: 1, more: 1 },
+    office: { today: 1, estimates: 1, people: 1, more: 1 },
+    tech:   { today: 1, estimates: 1, pay: 1 }
   };
   function allowed() { return TABS[role()] || TABS.tech; }
 
@@ -468,6 +671,7 @@
     if (!ok[state.tab]) state.tab = 'today';
     if (!API.hasKey()) { pairScreen(); return; }
     if (state.tab === 'today') todayScreen();
+    else if (state.tab === 'estimates') estimatesScreen();
     else if (state.tab === 'calls') callsScreen();
     else if (state.tab === 'jobs') jobsScreen();
     else if (state.tab === 'people') peopleScreen();
@@ -475,12 +679,22 @@
     else moreScreen();
   }
 
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && ev.target && ev.target.id === 'e_q') {
+      ev.preventDefault();
+      estimatesScreen(ev.target.value || '');
+    }
+  });
+
   document.addEventListener('click', function (ev) {
     var tab = ev.target.closest && ev.target.closest('nav.tabs button');
     if (tab) { state.tab = tab.getAttribute('data-tab'); render(); return; }
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
     if (cust) { customerScreen(cust.getAttribute('data-cust')); return; }
+
+    var doc = ev.target.closest && ev.target.closest('[data-doc]');
+    if (doc) { estOpen(doc.getAttribute('data-doc')); return; }
 
     var act = ev.target.closest && ev.target.closest('[data-act]');
     if (!act) return;
@@ -502,6 +716,34 @@
       act.disabled = true; act.textContent = '\u2026';
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
+    }
+    else if (a === 'est-list') { state.tab = 'estimates'; render(); }
+    else if (a === 'est-search') estimatesScreen((document.getElementById('e_q') || {}).value || '');
+    else if (a === 'est-new') { estDraft = estBlank(); estimateForm(estDraft); }
+    else if (a === 'est-add-opt') {
+      estDraft = estRead();
+      estDraft.options.push({ title: '', detail: '', price: '' });
+      estimateForm(estDraft);
+    }
+    else if (a === 'est-del-opt') {
+      var di = Number(act.getAttribute('data-i'));
+      estDraft = estRead();
+      estDraft.options.splice(di, 1);
+      if (!estDraft.options.length) estDraft.options.push({ title: '', detail: '', price: '' });
+      estimateForm(estDraft);
+    }
+    else if (a === 'est-save') estSave();
+    else if (a === 'est-send') estSave(function (d) { estSendSheet(d); });
+    else if (a === 'est-copy') {
+      var link = estLink(state.sendingDoc || estDraft);
+      var done = function () { act.textContent = 'Copied'; setTimeout(function () { act.textContent = 'Copy the link'; }, 1600); };
+      if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, function () { prompt('Copy this:', link); });
+      else prompt('Copy this:', link);
+    }
+    else if (a === 'est-mark') {
+      /* He is handing it over now, so the estimate stops being a draft. */
+      var sd = state.sendingDoc || estDraft;
+      if (sd && sd.id) API.docSent(sd.id).catch(function () {});
     }
     else if (a === 'newclosing') closingForm();
     else if (a === 'saveclosing') saveClosing();

@@ -73,6 +73,11 @@
 
     saveJob: function (payload) { return rpc('job_put', { p_key: deviceKey(), p_payload: payload }); },
 
+    docs: function (q) { return rpc('docs_for', { p_key: deviceKey(), p_q: q || null }); },
+    doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
+    saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },
+    docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },
+
     reviewQueue: function () { return rpc('review_queue', { p_key: deviceKey() }); },
 
     jobReviewed: function (id) { return rpc('job_reviewed', { p_key: deviceKey(), p_job: id }); },
