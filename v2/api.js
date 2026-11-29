@@ -77,6 +77,12 @@
     thread: function (phone) { return rpc('thread', { p_key: deviceKey(), p_phone: phone }); },
     sendMsg: function (to, body) { return rpc('msg_out', { p_key: deviceKey(), p_to: to, p_body: body }); },
 
+    chases: function () { return rpc('followups_for', { p_key: deviceKey() }); },
+    chaseState: function (id, st, due) {
+      return rpc('followup_state', { p_key: deviceKey(), p_id: id, p_state: st, p_due: due || null });
+    },
+    docState: function (id, st) { return rpc('doc_state', { p_key: deviceKey(), p_id: id, p_status: st }); },
+
     docs: function (q) { return rpc('docs_for', { p_key: deviceKey(), p_q: q || null }); },
     doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
     saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },

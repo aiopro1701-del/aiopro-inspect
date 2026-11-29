@@ -104,6 +104,7 @@
         '<button class="btn primary" data-act="book">I booked a job</button>' +
         '<button class="btn" data-act="newclosing">Close a job</button>' +
         '<button class="btn" data-act="est-new">Write an estimate</button>' +
+        '<button class="btn quiet" data-act="go-chase">Waiting on an answer</button>' +
         '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
         (office ? '<button class="btn quiet" data-act="alljobs">The whole board</button>' : '') +
         '</div>';
@@ -765,6 +766,57 @@
     });
   }
 
+  /* ---------- what is still waiting ----------
+     Two things end up here: what somebody wrote down to chase, and an
+     estimate that went out and went quiet. The second kind is worked out
+     live, so it is never stale. */
+  function chaseScreen() {
+    titleEl.textContent = 'Waiting on an answer';
+    loading('what is open');
+    API.chases().then(function (rows) {
+      rows = rows || [];
+      var late = rows.filter(function (r) { return r.overdue; });
+      var html = '';
+      if (!rows.length) {
+        html = '<div class="empty">Nothing is waiting. Rare and good.</div>';
+      } else {
+        html += '<div class="hd">' + rows.length + ' open' +
+          (late.length ? ' &middot; ' + late.length + ' past due' : '') + '</div>';
+        rows.forEach(function (r) {
+          var id = r.id, isDoc = r.kind === 'estimate';
+          html += '<div class="card chase' + (r.overdue ? ' late' : '') + '">' +
+            '<div class="row"><div class="grow">' +
+              '<div class="t ellipsis">' + esc(r.customer || 'No name') + '</div>' +
+              (r.address ? '<div class="s ellipsis">' + esc(r.address) + '</div>' : '') +
+              '<div class="tl-meta">' + esc(r.what || '') +
+                (Number(r.amount) ? ' \u00b7 ' + estMoney(r.amount) : '') +
+                (isOffice() && r.who ? ' \u00b7 ' + esc(r.who) : '') + '</div>' +
+              (r.why ? '<div class="why">' + esc(r.why) + '</div>' : '') +
+              (r.next ? '<div class="why">Next: ' + esc(r.next) + '</div>' : '') +
+            '</div>' +
+            '<div class="estright">' + (r.due
+              ? '<span class="pill ' + (r.overdue ? 'warn' : 'quiet') + '">' + esc(String(r.due).slice(5)) + '</span>'
+              : '') + '</div></div>' +
+            '<div class="tl-act">' +
+              (r.phone ? '<a class="lnk" href="tel:' + esc(tel(r.phone)) + '">Call</a>' : '') +
+              (r.phone ? '<a class="lnk" href="sms:' + esc(tel(r.phone)) + '">Text</a>' : '') +
+              (isDoc && r.share_id ? '<a class="lnk" target="_blank" rel="noopener" href="sign.html?d=' + esc(r.share_id) + '">The estimate</a>' : '') +
+              '<button class="lnk" data-act="chase-won" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Got it</button>' +
+              '<button class="lnk danger" data-act="chase-lost" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Dead</button>' +
+            '</div></div>';
+        });
+      }
+      show(html);
+    }).catch(gate);
+  }
+
+  function chaseSet(act, id, isDoc) {
+    var p = isDoc
+      ? API.docState(id, act === 'chase-won' ? 'signed-elsewhere' : 'lost')
+      : API.chaseState(id, act === 'chase-won' ? 'won' : 'lost');
+    return p.then(function () { chaseScreen(); });
+  }
+
   /* ---------- more ---------- */
   /* Five tabs is the most a thumb should have to choose between. Everything
      that is not daily lives one tap in from here. */
@@ -777,6 +829,7 @@
         '<div class="s">' + esc(m.role || '') + ' &middot; ' + esc((m.brand && m.brand.name) || '') + '</div>' +
       '</div>' +
       (owner ? '<button class="btn" data-act="go-pay">The money</button>' : '') +
+      '<button class="btn" data-act="go-chase">Waiting on an answer</button>' +
       '<button class="btn" data-act="go-calls">Calls to return</button>' +
       '<button class="btn" data-act="alljobs">The whole board</button>' +
       '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
@@ -865,6 +918,12 @@
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
     else if (a === 'go-pay') payScreen();
+    else if (a === 'go-chase') chaseScreen();
+    else if (a === 'chase-won' || a === 'chase-lost') {
+      act.disabled = true; act.textContent = '\u2026';
+      chaseSet(a, act.getAttribute('data-id'), act.getAttribute('data-doc') === '1')
+        .catch(function (e) { act.disabled = false; alert(e.message); });
+    }
     else if (a === 'go-calls') callsScreen();
     else if (a === 'msg-send') msgSend();
     else if (a === 'msg-back') { state.tab = 'inbox'; render(); }

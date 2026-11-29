@@ -252,3 +252,8 @@ textarea{min-height:88px;line-height:1.45}
 }
 :root[data-theme="dark"] .t-bad{background:#33201e;color:#e8827a}
 :root[data-theme="dark"] .t-watch{background:#3a2d16;color:#e8c37c}
+
+/* chasing */
+.card.chase.late{border-color:#e0b36a;box-shadow:inset 3px 0 0 #c58b2a}
+.why{font-size:13px;color:var(--muted);margin-top:5px}
+button.lnk{background:none;border:0;cursor:pointer}
