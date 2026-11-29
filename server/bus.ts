@@ -295,6 +295,28 @@ async function handle(kind: string, rowId: string, payload: any): Promise<string
       return await mirrorJob(rowId);
     case "job.cancelled":
       return await dropFromCalendar(payload?.gcal_event_id ?? null);
+    case "message.out": {
+      /* The crew write in the app; the text leaves from the business number,
+         so the office keeps one thread per customer. */
+      const r = await fetch(`${SB_URL}/functions/v1/quo?op=send`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-aio-secret": BUS_SECRET,
+          Authorization: `Bearer ${SB_KEY}`,
+        },
+        body: JSON.stringify({ to: payload?.to, body: payload?.body }),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) throw new Error(j?.error ?? `quo send ${r.status}`);
+      const sid = j.result?.id;
+      if (sid) {
+        await db(`messages?id=eq.${rowId}`, {
+          method: "PATCH", body: JSON.stringify({ provider_sid: sid }),
+        }).catch(() => {});
+      }
+      return `text sent${payload?.by ? " by " + payload.by : ""}`;
+    }
     case "closing.filed":
     case "closing.changed": {
       const t = await closingText(rowId);
