@@ -77,6 +77,9 @@
     thread: function (phone) { return rpc('thread', { p_key: deviceKey(), p_phone: phone }); },
     sendMsg: function (to, body) { return rpc('msg_out', { p_key: deviceKey(), p_to: to, p_body: body }); },
 
+    moveJob: function (id, m) { return rpc('job_move', { p_key: deviceKey(), p_job: id, p_m: m }); },
+    crew: function () { return rpc('crew_list', { p_key: deviceKey() }); },
+
     chases: function () { return rpc('followups_for', { p_key: deviceKey() }); },
     chaseState: function (id, st, due) {
       return rpc('followup_state', { p_key: deviceKey(), p_id: id, p_state: st, p_due: due || null });

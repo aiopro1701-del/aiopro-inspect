@@ -185,11 +185,21 @@
         if (!byDay[d]) { byDay[d] = []; order.push(d); }
         byDay[d].push(j);
       });
-      var html = '';
-      order.sort().forEach(function (d) {
-        html += '<div class="hd">' + (d === 'unscheduled' ? 'No date yet' : esc(pretty(d))) + '</div>';
-        byDay[d].forEach(function (j) { html += jobCard(j); });
-      });
+      var t = today(), html = '';
+      var days = order.sort();
+      var ahead = days.filter(function (d) { return d === 'unscheduled' || d >= t; });
+      var behind = days.filter(function (d) { return d !== 'unscheduled' && d < t; }).reverse();
+
+      function block(list) {
+        list.forEach(function (d) {
+          html += '<div class="dayrow"><span>' +
+            (d === 'unscheduled' ? 'No date yet' : esc(pretty(d))) + '</span>' +
+            '<i>' + byDay[d].length + '</i></div>';
+          byDay[d].forEach(function (j) { html += boardCard(j); });
+        });
+      }
+      block(ahead);
+      if (behind.length) { html += '<div class="hd">Behind us</div>'; block(behind); }
       show(html);
     }).catch(gate);
   }
@@ -766,6 +776,74 @@
     });
   }
 
+  function boardCard(j) {
+    var t = String(j.window_from || '').slice(0, 5);
+    return '<div class="card tap boardc" data-job="' + esc(j.id) + '">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t ellipsis">' + esc(j.customer_name || j.title || 'Job') + '</div>' +
+        (j.address ? '<div class="s ellipsis">' + esc(j.address) + '</div>' : '') +
+        '<div class="tl-meta">' + [t, j.who || j.tech_name || 'Unassigned', j.source_company]
+            .filter(Boolean).map(esc).join(' \u00b7 ') + '</div>' +
+      '</div>' +
+      (j.needs_review ? '<span class="pill warn">new</span>' : '') +
+      '</div></div>';
+  }
+
+  /* One job, opened from the board: when, who, and what. Nothing else
+     belongs on this screen. */
+  function jobSheet(id) {
+    loading('the job');
+    Promise.all([API.jobs(addDays(today(), -400), addDays(today(), 400)), API.crew().catch(function () { return []; })])
+      .then(function (r) {
+        var j = (r[0] || []).filter(function (x) { return String(x.id) === String(id); })[0];
+        if (!j) { show('<div class="empty">That job is gone.</div>'); return; }
+        state.job = j;
+        titleEl.textContent = j.customer_name || 'Job';
+        var crew = r[1] || [];
+        var opts = '<option value="">Nobody yet</option>' + crew.map(function (p) {
+          return '<option value="' + esc(p.id) + '"' +
+            (String(p.id) === String(j.assigned_to) ? ' selected' : '') + '>' + esc(p.name) + '</option>';
+        }).join('');
+        show('<div class="card">' +
+            '<div class="t">' + esc(j.customer_name || '') + '</div>' +
+            '<div class="s">' + esc(j.address || '') + '</div>' +
+            (j.customer_phone ? '<div class="tl-act">' +
+              '<a class="lnk" href="tel:' + esc(tel(j.customer_phone)) + '">Call</a>' +
+              '<a class="lnk" href="sms:' + esc(tel(j.customer_phone)) + '">Text</a>' +
+              (j.address ? '<a class="lnk" target="_blank" rel="noopener" href="https://maps.google.com/?q=' +
+                encodeURIComponent(j.address) + '">Map</a>' : '') + '</div>' : '') +
+          '</div>' +
+          '<div class="card">' +
+            '<label class="f"><span>What the job is</span><input id="jm_title" type="text" value="' + esc(j.title || '') + '"></label>' +
+            '<label class="f"><span>Who has it</span><select id="jm_who">' + opts + '</select></label>' +
+            '<label class="f"><span>Day</span><input id="jm_day" type="date" value="' + esc(j.scheduled_day || '') + '"></label>' +
+            '<div class="btns2">' +
+              '<label class="f" style="margin:0"><span>From</span><input id="jm_from" type="time" value="' + esc(String(j.window_from || '').slice(0, 5)) + '"></label>' +
+              '<label class="f" style="margin:0"><span>To</span><input id="jm_to" type="time" value="' + esc(String(j.window_to || '').slice(0, 5)) + '"></label>' +
+            '</div>' +
+            '<label class="f"><span>Note</span><textarea id="jm_note" rows="3">' + esc(j.description || '') + '</textarea></label>' +
+          '</div>' +
+          '<div class="actions">' +
+            '<button class="btn primary" data-act="job-save">Save</button>' +
+            '<button class="btn ghost" data-act="alljobs">Back to the board</button>' +
+          '</div>');
+      }).catch(gate);
+  }
+
+  function jobSave() {
+    function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+    var btn = document.querySelector('[data-act="job-save"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
+    API.moveJob(state.job.id, {
+      title: v('jm_title'), assigned_to: v('jm_who'), day: v('jm_day'),
+      from: v('jm_from'), to: v('jm_to'), note: v('jm_note'), reviewed: true
+    }).then(function () { jobsScreen(); })
+      .catch(function (e) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
+        alert(e.message);
+      });
+  }
+
   /* ---------- what is still waiting ----------
      Two things end up here: what somebody wrote down to chase, and an
      estimate that went out and went quiet. The second kind is worked out
@@ -890,6 +968,9 @@
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
     if (cust) { customerScreen(cust.getAttribute('data-cust')); return; }
 
+    var jb = ev.target.closest && ev.target.closest('.boardc[data-job]');
+    if (jb && isOffice()) { jobSheet(jb.getAttribute('data-job')); return; }
+
     var doc = ev.target.closest && ev.target.closest('[data-doc]');
     if (doc) { estOpen(doc.getAttribute('data-doc')); return; }
 
@@ -919,6 +1000,7 @@
     }
     else if (a === 'go-pay') payScreen();
     else if (a === 'go-chase') chaseScreen();
+    else if (a === 'job-save') jobSave();
     else if (a === 'chase-won' || a === 'chase-lost') {
       act.disabled = true; act.textContent = '\u2026';
       chaseSet(a, act.getAttribute('data-id'), act.getAttribute('data-doc') === '1')

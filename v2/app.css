@@ -257,3 +257,10 @@ textarea{min-height:88px;line-height:1.45}
 .card.chase.late{border-color:#e0b36a;box-shadow:inset 3px 0 0 #c58b2a}
 .why{font-size:13px;color:var(--muted);margin-top:5px}
 button.lnk{background:none;border:0;cursor:pointer}
+
+/* the board */
+.dayrow{display:flex;justify-content:space-between;align-items:baseline;
+  margin:22px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.dayrow span{font-size:15px;font-weight:750}
+.dayrow i{font-style:normal;font-size:12px;color:var(--muted)}
+.boardc{cursor:pointer}
