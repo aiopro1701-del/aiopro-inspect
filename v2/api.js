@@ -43,8 +43,17 @@
     });
   }
 
+  /* When the owner is standing in a technician's shoes, every read goes
+     through that man instead. The screens never have to know. */
+  function asPerson() { return global.AS_PERSON || null; }
+  function viewAs(what, from, to) {
+    return rpc('view_as', { p_key: deviceKey(), p_person: asPerson(), p_what: what,
+                            p_from: from || null, p_to: to || null });
+  }
+
   var API = {
     deviceKey: deviceKey,
+    asPerson: asPerson,
     setDeviceKey: setDeviceKey,
     hasKey: hasKey,
     rpc: rpc,
@@ -56,6 +65,7 @@
     },
 
     jobs: function (from, to) {
+      if (asPerson()) return viewAs('day', from, to);
       return rpc('jobs_for', { p_key: deviceKey(), p_from: from || null, p_to: to || null });
     },
 
@@ -64,7 +74,7 @@
     },
 
     payLines: function (person, from, to) {
-      return rpc('pay_lines', { p_key: deviceKey(), p_person: person || null, p_from: from, p_to: to });
+      return rpc('pay_lines', { p_key: deviceKey(), p_person: person || asPerson() || null, p_from: from, p_to: to });
     },
 
     paySummary: function (person, from, to) {
@@ -73,7 +83,10 @@
 
     saveJob: function (payload) { return rpc('job_put', { p_key: deviceKey(), p_payload: payload }); },
 
-    threads: function () { return rpc('threads', { p_key: deviceKey() }); },
+    threads: function () {
+      if (asPerson()) return viewAs('threads');
+      return rpc('threads', { p_key: deviceKey() });
+    },
     thread: function (phone) { return rpc('thread', { p_key: deviceKey(), p_phone: phone }); },
     sendMsg: function (to, body) { return rpc('msg_out', { p_key: deviceKey(), p_to: to, p_body: body }); },
 
@@ -91,13 +104,25 @@
     moveJob: function (id, m) { return rpc('job_move', { p_key: deviceKey(), p_job: id, p_m: m }); },
     crew: function () { return rpc('crew_list', { p_key: deviceKey() }); },
 
-    chases: function () { return rpc('followups_for', { p_key: deviceKey() }); },
+    chases: function () {
+      if (asPerson()) return viewAs('chase');
+      return rpc('followups_for', { p_key: deviceKey() });
+    },
     chaseState: function (id, st, due) {
       return rpc('followup_state', { p_key: deviceKey(), p_id: id, p_state: st, p_due: due || null });
     },
     docState: function (id, st) { return rpc('doc_state', { p_key: deviceKey(), p_id: id, p_status: st }); },
 
-    docs: function (q) { return rpc('docs_for', { p_key: deviceKey(), p_q: q || null }); },
+    docs: function (q) {
+      if (asPerson()) return viewAs('docs').then(function (rows) {
+        if (!q) return rows;
+        var n = String(q).toLowerCase();
+        return (rows || []).filter(function (d) {
+          return [d.customer, d.address, d.number].join(' ').toLowerCase().indexOf(n) >= 0;
+        });
+      });
+      return rpc('docs_for', { p_key: deviceKey(), p_q: q || null });
+    },
     doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
     saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },
     docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },

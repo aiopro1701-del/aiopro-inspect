@@ -33,7 +33,20 @@
   }
   function tel(p) { return String(p || '').replace(/[^0-9+]/g, ''); }
 
-  function show(html) { view.innerHTML = html; }
+  function asBar() {
+    return window.AS_PERSON
+      ? '<div class="asbar">You are in ' + esc(state.asName || 'his') +
+        '\u2019s app <button class="lnk" data-act="as-off">Stop</button></div>'
+      : '';
+  }
+
+  function asBar() {
+    return window.AS_PERSON
+      ? '<div class="asbar">You are in ' + esc(state.asName || 'his') +
+        '\u2019s app <button class="lnk" data-act="as-off">Stop</button></div>'
+      : '';
+  }
+  function show(html) { view.innerHTML = asBar() + html; }
   function loading(what) {
     show('<div class="empty">Loading ' + esc(what || '') + '&hellip;</div>');
   }
@@ -952,24 +965,20 @@
       '<div class="actions"><button class="btn ghost" data-act="go-crew">Done</button></div>');
   }
 
+  /* Standing in his shoes means his app, not a summary of it: his tabs,
+     his screens, his data. The bar at the top is the only difference. */
   function seeAs(id, name) {
-    state.asPerson = id; state.asName = name;
-    titleEl.textContent = name;
-    loading(name + '\u2019s day');
-    var d = today();
-    API.viewAs(id, 'day', d, d).then(function (jobs) {
-      var html = '<div class="asbar">You are looking at ' + esc(name) +
-        '\u2019s app <button class="lnk" data-act="as-off">Stop</button></div>' +
-        '<div class="dayhead"><div class="dh-day">' + esc(pretty(d)) + '</div>' +
-        '<div class="dh-n">' + (jobs || []).length +
-        ((jobs || []).length === 1 ? ' job' : ' jobs') + '</div></div>';
-      if (!jobs || !jobs.length) html += '<div class="empty">Nothing booked for him today.</div>';
-      else { html += '<div class="timeline">'; jobs.forEach(function (j) { html += timelineCard(j); }); html += '</div>'; }
-      html += '<div class="actions">' +
-        '<button class="btn quiet" data-act="as-docs">His estimates</button>' +
-        '<button class="btn ghost" data-act="go-crew">Back to the crew</button></div>';
-      show(html);
-    }).catch(gate);
+    window.AS_PERSON = id;
+    state.asName = name;
+    state.tab = 'today';
+    render();
+  }
+
+  function stopSeeAs() {
+    window.AS_PERSON = null;
+    state.asName = '';
+    state.tab = 'today';
+    render();
   }
 
   /* ---------- the field guide ----------
@@ -1065,7 +1074,14 @@
 
   /* ---------- plumbing ---------- */
   function role() { return (state.me && state.me.role) || 'tech'; }
-  function isOffice() { var r = role(); return r === 'owner' || r === 'office'; }
+  /* While standing in a technician's shoes, the office parts of the screen
+     have to disappear too — otherwise it is not his app, it is yours with
+     his jobs in it. */
+  function isOffice() {
+    if (window.AS_PERSON) return false;
+    var r = role();
+    return r === 'owner' || r === 'office';
+  }
 
   /* Who sees what. The crew get two tabs, because every extra one is a thing to
      get lost in. The office runs the day but money stays with the owner. */
@@ -1074,7 +1090,7 @@
     office: { today: 1, inbox: 1, estimates: 1, people: 1, more: 1 },
     tech:   { today: 1, inbox: 1, estimates: 1, pay: 1 }
   };
-  function allowed() { return TABS[role()] || TABS.tech; }
+  function allowed() { return window.AS_PERSON ? TABS.tech : (TABS[role()] || TABS.tech); }
 
   function gate(e) {
     if (e && e.needsPairing) { pairScreen(); return; }
@@ -1185,26 +1201,7 @@
       else prompt('Copy this:', v);
     }
     else if (a === 'see-as') seeAs(act.getAttribute('data-id'), act.getAttribute('data-name'));
-    else if (a === 'as-off') { state.asPerson = null; render(); }
-    else if (a === 'as-docs') {
-      loading('his estimates');
-      API.viewAs(state.asPerson, 'docs').then(function (rows) {
-        var html = '<div class="asbar">' + esc(state.asName) +
-          '\u2019s estimates <button class="lnk" data-act="as-off">Stop</button></div>';
-        if (!rows || !rows.length) html += '<div class="empty">He has none.</div>';
-        else rows.forEach(function (d) {
-          var w = estWhere(d);
-          html += '<div class="card"><div class="row"><div class="grow">' +
-            '<div class="t ellipsis">' + esc(d.customer || d.number) + '</div>' +
-            '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
-            '<div class="tl-meta">' + esc(d.number || '') + '</div></div>' +
-            '<div class="estright"><div class="estsum">' + estMoney(d.total) + '</div>' +
-            '<span class="pill ' + w.cls + '">' + w.txt + '</span></div></div></div>';
-        });
-        html += '<div class="actions"><button class="btn ghost" data-act="go-crew">Back to the crew</button></div>';
-        show(html);
-      }).catch(gate);
-    }
+    else if (a === 'as-off') stopSeeAs();
     else if (a === 'chase-won' || a === 'chase-lost') {
       act.disabled = true; act.textContent = '\u2026';
       chaseSet(a, act.getAttribute('data-id'), act.getAttribute('data-doc') === '1')
