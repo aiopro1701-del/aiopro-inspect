@@ -164,8 +164,8 @@ img.thumb{width:100%;border-radius:10px;margin-top:10px;display:block}
 .tl-what{font-size:14px;color:var(--green-ink);margin-top:1px}
 .tl-meta{font-size:12px;color:var(--muted);margin-top:3px}
 .tl-act{display:flex;gap:16px;margin-top:9px}
-.tl-act .lnk{font-size:14px;font-weight:600;color:var(--green);text-decoration:none;padding:3px 0}
-.tl-act .lnk:active{opacity:.6}
+.lnk,.tl-act .lnk{font-size:14px;font-weight:600;color:var(--green);text-decoration:none;padding:3px 0}
+.lnk:active,.tl-act .lnk:active{opacity:.6}
 main.wrap{padding-bottom:34px}
 .actions{padding-bottom:18px}
 
@@ -210,3 +210,20 @@ nav.tabs button{font-size:13px;font-weight:600;letter-spacing:.01em}
 
 textarea,input,select,button{font-family:inherit}
 textarea{min-height:88px;line-height:1.45}
+
+/* messages */
+.card.unread{border-color:var(--green);box-shadow:inset 3px 0 0 var(--green)}
+.msgline{font-size:14px;color:var(--muted);margin-top:4px}
+.msgline i{font-style:normal;color:var(--ink);opacity:.7}
+.dot{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;
+  padding:0 6px;border-radius:11px;background:var(--green);color:#fff;font-size:12px;font-weight:700}
+.threadhead{display:flex;justify-content:space-between;align-items:center;
+  font-size:14px;color:var(--muted);padding:2px 2px 12px}
+.thread{display:flex;flex-direction:column;gap:10px;padding-bottom:8px}
+.bub{max-width:82%;padding:10px 13px;border-radius:16px;font-size:15px;line-height:1.4}
+.bub.them{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:5px}
+.bub.us{align-self:flex-end;background:var(--green);color:#fff;border-bottom-right-radius:5px}
+.bub .bt{white-space:pre-wrap;word-break:break-word}
+.bub .bm{font-size:11px;opacity:.6;margin-top:5px}
+.composer{position:sticky;bottom:0;background:var(--bg);padding-top:12px;margin-top:8px}
+.composer textarea{min-height:64px}

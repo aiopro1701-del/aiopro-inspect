@@ -630,6 +630,86 @@
       '</div>');
   }
 
+  /* ---------- messages ----------
+     One business number, and under it each man sees only his own customers.
+     The office and the owner see all of it. */
+
+  function ago(iso) {
+    if (!iso) return '';
+    var s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 90) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + 'm';
+    if (s < 86400) return Math.round(s / 3600) + 'h';
+    var d = Math.round(s / 86400);
+    return d < 7 ? d + 'd' : pretty(String(iso).slice(0, 10));
+  }
+
+  function inboxScreen() {
+    titleEl.textContent = 'Messages';
+    loading('your messages');
+    API.threads().then(function (rows) {
+      rows = rows || [];
+      var html = '';
+      if (!rows.length) {
+        html = '<div class="empty">No messages yet.</div>';
+      } else {
+        rows.forEach(function (t) {
+          html += '<div class="card tap' + (t.unread ? ' unread' : '') + '" data-thread="' + esc(t.phone) + '" data-who="' + esc(t.name || t.phone) + '">' +
+            '<div class="row"><div class="grow">' +
+              '<div class="t ellipsis">' + esc(t.name || t.phone) + '</div>' +
+              (t.address ? '<div class="s ellipsis">' + esc(t.address) + '</div>' : '') +
+              '<div class="msgline ellipsis">' + (t.dir === 'outgoing' ? '<i>you: </i>' : '') + esc(t.last || '') + '</div>' +
+              (isOffice() && t.owner ? '<div class="tl-meta">' + esc(t.owner) + '</div>' : '') +
+            '</div>' +
+            '<div class="estright"><div class="tl-meta">' + esc(ago(t.at)) + '</div>' +
+              (t.unread ? '<span class="dot">' + t.unread + '</span>' : '') +
+            '</div></div></div>';
+        });
+      }
+      show(html);
+    }).catch(gate);
+  }
+
+  function threadScreen(phone, who) {
+    state.thread = phone;
+    state.threadWho = who || state.threadWho || '';
+    titleEl.textContent = state.threadWho || 'Messages';
+    loading('the conversation');
+    API.thread(phone).then(function (msgs) {
+      var html = '<div class="threadhead">' + esc(phone) +
+        ' <a class="lnk" href="tel:' + esc(tel(phone)) + '">Call</a></div><div class="thread">';
+      (msgs || []).forEach(function (m) {
+        html += '<div class="bub ' + (m.dir === 'incoming' ? 'them' : 'us') + '">' +
+          '<div class="bt">' + esc(m.body || '') + '</div>' +
+          '<div class="bm">' + (m.dir === 'outgoing' && m.who ? esc(m.who) + ' · ' : '') + esc(ago(m.at)) + '</div>' +
+          '</div>';
+      });
+      html += '</div>' +
+        '<div class="composer">' +
+          '<textarea id="m_body" rows="2" placeholder="Write to him"></textarea>' +
+          '<button class="btn primary" data-act="msg-send">Send</button>' +
+          '<button class="btn ghost" data-act="msg-back">Back</button>' +
+        '</div>';
+      show(html);
+      var t = document.querySelector('.thread');
+      if (t) t.scrollTop = t.scrollHeight;
+    }).catch(gate);
+  }
+
+  function msgSend() {
+    var el = document.getElementById('m_body');
+    var body = el ? el.value.trim() : '';
+    if (!body) return;
+    var btn = document.querySelector('[data-act="msg-send"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    API.sendMsg(state.thread, body).then(function () {
+      threadScreen(state.thread);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Send'; }
+      alert(e.message);
+    });
+  }
+
   /* ---------- more ---------- */
   function moreScreen() {
     titleEl.textContent = 'More';
@@ -649,9 +729,9 @@
   /* Who sees what. The crew get two tabs, because every extra one is a thing to
      get lost in. The office runs the day but money stays with the owner. */
   var TABS = {
-    owner:  { today: 1, estimates: 1, people: 1, pay: 1, more: 1 },
-    office: { today: 1, estimates: 1, people: 1, more: 1 },
-    tech:   { today: 1, estimates: 1, pay: 1 }
+    owner:  { today: 1, inbox: 1, estimates: 1, people: 1, more: 1 },
+    office: { today: 1, inbox: 1, estimates: 1, people: 1 },
+    tech:   { today: 1, inbox: 1, estimates: 1, pay: 1 }
   };
   function allowed() { return TABS[role()] || TABS.tech; }
 
@@ -671,6 +751,7 @@
     if (!ok[state.tab]) state.tab = 'today';
     if (!API.hasKey()) { pairScreen(); return; }
     if (state.tab === 'today') todayScreen();
+    else if (state.tab === 'inbox') inboxScreen();
     else if (state.tab === 'estimates') estimatesScreen();
     else if (state.tab === 'calls') callsScreen();
     else if (state.tab === 'jobs') jobsScreen();
@@ -696,6 +777,9 @@
     var doc = ev.target.closest && ev.target.closest('[data-doc]');
     if (doc) { estOpen(doc.getAttribute('data-doc')); return; }
 
+    var th = ev.target.closest && ev.target.closest('[data-thread]');
+    if (th) { threadScreen(th.getAttribute('data-thread'), th.getAttribute('data-who')); return; }
+
     var act = ev.target.closest && ev.target.closest('[data-act]');
     if (!act) return;
     var a = act.getAttribute('data-act');
@@ -717,6 +801,8 @@
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
+    else if (a === 'msg-send') msgSend();
+    else if (a === 'msg-back') { state.tab = 'inbox'; render(); }
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
     else if (a === 'est-search') estimatesScreen((document.getElementById('e_q') || {}).value || '');
     else if (a === 'est-new') { estDraft = estBlank(); estimateForm(estDraft); }
