@@ -711,14 +711,22 @@
   }
 
   /* ---------- more ---------- */
+  /* Five tabs is the most a thumb should have to choose between. Everything
+     that is not daily lives one tap in from here. */
   function moreScreen() {
     titleEl.textContent = 'More';
     var m = state.me || {};
+    var owner = role() === 'owner';
     show('<div class="card">' +
         '<div class="t">' + esc(m.name || '') + '</div>' +
         '<div class="s">' + esc(m.role || '') + ' &middot; ' + esc((m.brand && m.brand.name) || '') + '</div>' +
       '</div>' +
-      '<button class="btn" data-act="theme">Switch light / dark</button>' +
+      (owner ? '<button class="btn" data-act="go-pay">The money</button>' : '') +
+      '<button class="btn" data-act="go-calls">Calls to return</button>' +
+      '<button class="btn" data-act="alljobs">The whole board</button>' +
+      '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
+      '<div style="height:18px"></div>' +
+      '<button class="btn quiet" data-act="theme">Switch light / dark</button>' +
       '<button class="btn ghost" data-act="unpair">Unpair this phone</button>');
   }
 
@@ -730,7 +738,7 @@
      get lost in. The office runs the day but money stays with the owner. */
   var TABS = {
     owner:  { today: 1, inbox: 1, estimates: 1, people: 1, more: 1 },
-    office: { today: 1, inbox: 1, estimates: 1, people: 1 },
+    office: { today: 1, inbox: 1, estimates: 1, people: 1, more: 1 },
     tech:   { today: 1, inbox: 1, estimates: 1, pay: 1 }
   };
   function allowed() { return TABS[role()] || TABS.tech; }
@@ -801,6 +809,8 @@
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
+    else if (a === 'go-pay') payScreen();
+    else if (a === 'go-calls') callsScreen();
     else if (a === 'msg-send') msgSend();
     else if (a === 'msg-back') { state.tab = 'inbox'; render(); }
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
