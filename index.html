@@ -8,6 +8,24 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black" />
 <meta name="mobile-web-app-capable" content="yes" />
 <title>AIO Pro Inspect</title>
+<script>
+/* The rebuild lives at /v2/. The owner's phone goes straight there; the
+   crew stay on this one until the new app is finished for them too.
+   ?stay=1 comes back here. */
+(function () {
+  try {
+    if (/[?&]stay=1/.test(location.search)) { sessionStorage.setItem('aio-stay', '1'); return; }
+    if (sessionStorage.getItem('aio-stay') === '1') return;
+    var k = localStorage.getItem('aio-owner-key');
+    if (!k) return;
+    /* Same site, so the new app can read what this one already holds.
+       Nothing to type and nothing to send him. */
+    if (!localStorage.getItem('aio2.key')) localStorage.setItem('aio2.key', k);
+    location.replace('v2/');
+  } catch (e) {}
+})();
+</script>
+
 <link rel="manifest" href="manifest.webmanifest" />
 <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png" />
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
