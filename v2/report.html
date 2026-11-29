@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Your chimney report</title>
+<style>
+:root{--ink:#0f1a14;--muted:#5f6b64;--line:#e4e8e5;--card:#fff;--bg:#fff;
+      --green:#0a7d4a;--green-ink:#065f37;--green-wash:#e8f5ee;
+      --red:#b4342b;--red-wash:#fdeceb;--amber:#8a5a12;--amber-wash:#fdf3e2;--r:14px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:680px;margin:0 auto;padding:0 16px 56px}
+.hdr{border-bottom:2.5px solid var(--green);padding:22px 0 14px;margin-bottom:8px;
+  display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.biz{font-size:21px;font-weight:800;letter-spacing:-.3px}
+.biz span{display:block;font-size:11px;font-weight:600;color:var(--muted);
+  letter-spacing:.07em;text-transform:uppercase;margin-top:4px}
+.meta{text-align:right;font-size:13px;color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:16px;margin:14px 0}
+h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
+  letter-spacing:.08em;margin:28px 0 8px}
+.tally{display:flex;gap:10px;margin:16px 0 4px;flex-wrap:wrap}
+.tally div{flex:1;min-width:92px;border-radius:var(--r);padding:12px 14px;text-align:center}
+.tally b{display:block;font-size:26px;font-weight:800;line-height:1.1}
+.tally small{font-size:12px;font-weight:650;letter-spacing:.02em}
+.t-bad{background:var(--red-wash);color:var(--red)}
+.t-watch{background:var(--amber-wash);color:var(--amber)}
+.t-ok{background:var(--green-wash);color:var(--green-ink)}
+.find{border:1px solid var(--line);border-left-width:5px;border-radius:var(--r);
+  padding:14px 16px;margin:12px 0;background:var(--card)}
+.find.defect{border-left-color:var(--red)}
+.find.monitor{border-left-color:#c58b2a}
+.find.ok{border-left-color:var(--green)}
+.find .lab{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.find.defect .lab{color:var(--red)}
+.find.monitor .lab{color:var(--amber)}
+.find.ok .lab{color:var(--green-ink)}
+.find .t{font-weight:750;font-size:17px;margin-top:4px}
+.find .st{font-size:13px;color:var(--muted);margin-top:2px}
+.find .n{margin-top:8px;white-space:pre-wrap}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:12px}
+.shots img{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line)}
+.foot{color:var(--muted);font-size:13px;margin-top:28px;border-top:1px solid var(--line);padding-top:16px}
+.err{background:var(--red-wash);color:var(--red);border-radius:var(--r);padding:16px;margin:24px 0}
+@media (prefers-color-scheme:dark){
+  :root{--ink:#eef4f0;--muted:#95a39b;--line:#223029;--card:#131d18;--bg:#0d1511;
+        --green:#3fbb83;--green-ink:#3fbb83;--green-wash:#15291f;
+        --red:#e8827a;--red-wash:#33201e;--amber:#e8c37c;--amber-wash:#3a2d16}
+}
+</style>
+</head>
+<body>
+<div class="wrap" id="root"><p style="color:#5f6b64;padding:28px 0">Loading your report…</p></div>
+<script src="config.js"></script>
+<script>
+(function () {
+  var root = document.getElementById('root');
+  var share = new URLSearchParams(location.search).get('d') || '';
+  var RANK = { defect: 0, monitor: 1, ok: 2 };
+  var WORD = { defect: 'Needs attention', monitor: 'Keep an eye on it', ok: 'In good order' };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  function rpc(fn, args) {
+    var c = window.CONFIG;
+    return fetch(c.url + '/rest/v1/rpc/v2_' + fn, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: c.key, Authorization: 'Bearer ' + c.key },
+      body: JSON.stringify(args)
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) { d = t; }
+        if (!r.ok) throw new Error((d && d.message) || ('the server said ' + r.status));
+        return d;
+      });
+    });
+  }
+
+  if (!share) { root.innerHTML = '<div class="err">This link is incomplete.</div>'; return; }
+
+  Promise.all([rpc('doc_public_get', { p_share: share }), rpc('doc_public_photos', { p_share: share })])
+    .then(function (r) { draw(r[0], r[1] || []); })
+    .catch(function (e) {
+      root.innerHTML = '<div class="err">We could not open this report.<br>' + esc(e.message) + '</div>';
+    });
+
+  function draw(doc, photos) {
+    var b = doc.brand || {}, pl = doc.payload || {}, cust = pl.customer || {};
+    var items = (pl.items || []).filter(function (i) { return i.verdict; });
+    items.sort(function (x, y) { return (RANK[x.verdict] ?? 3) - (RANK[y.verdict] ?? 3); });
+
+    var byItem = {};
+    photos.forEach(function (p) { (byItem[p.item] = byItem[p.item] || []).push(p.data); });
+
+    var n = { defect: 0, monitor: 0, ok: 0 };
+    items.forEach(function (i) { if (n[i.verdict] != null) n[i.verdict]++; });
+
+    var h = '<div class="hdr"><div class="biz">' + esc(b.name || 'AIO Pro Chimney') +
+      '<span>Inspection report</span></div><div class="meta">' +
+      esc(b.phone || '') + (b.email ? '<br>' + esc(b.email) : '') +
+      (pl.no ? '<br>#' + esc(pl.no) : '') + '</div></div>';
+
+    if (cust.name || cust.address) {
+      h += '<div class="card"><div style="font-weight:750">' + esc(cust.name || '') + '</div>' +
+        '<div style="color:var(--muted);font-size:14px">' + esc(cust.address || '') + '</div>' +
+        (pl.when ? '<div style="color:var(--muted);font-size:14px">' +
+          esc(String(pl.when).slice(0, 10)) + '</div>' : '') + '</div>';
+    }
+
+    h += '<div class="tally">' +
+      '<div class="t-bad"><b>' + n.defect + '</b><small>need attention</small></div>' +
+      '<div class="t-watch"><b>' + n.monitor + '</b><small>to watch</small></div>' +
+      '<div class="t-ok"><b>' + n.ok + '</b><small>in good order</small></div>' +
+      '</div>';
+
+    if (!items.length) {
+      h += '<div class="card">Nothing was recorded on this visit.</div>';
+    } else {
+      h += '<h2>What we found</h2>';
+      items.forEach(function (i) {
+        var shots = byItem[i.key] || [];
+        h += '<div class="find ' + esc(i.verdict) + '">' +
+          '<div class="lab">' + esc(WORD[i.verdict] || i.verdict) + '</div>' +
+          '<div class="t">' + esc(i.label || i.key) + '</div>' +
+          (i.stage ? '<div class="st">' + esc(i.stage) + '</div>' : '') +
+          (i.note ? '<div class="n">' + esc(i.note) + '</div>' : '') +
+          (shots.length ? '<div class="shots">' + shots.map(function (d) {
+            return '<img src="' + esc(d) + '" alt="">';
+          }).join('') + '</div>' : '') +
+          '</div>';
+      });
+    }
+
+    h += '<div class="foot">This report is what the technician saw on the day of the visit. ' +
+      'If anything here needs doing, call us and we will go through it with you.' +
+      (b.phone ? '<br><br>' + esc(b.name || '') + ' &middot; ' + esc(b.phone) : '') + '</div>';
+
+    root.innerHTML = h;
+  }
+})();
+</script>
+</body>
+</html>

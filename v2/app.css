@@ -227,3 +227,28 @@ textarea{min-height:88px;line-height:1.45}
 .bub .bm{font-size:11px;opacity:.6;margin-top:5px}
 .composer{position:sticky;bottom:0;background:var(--bg);padding-top:12px;margin-top:8px}
 .composer textarea{min-height:64px}
+
+/* an inspection read back */
+.tally{display:flex;gap:8px;margin:14px 0 4px}
+.tally div{flex:1;border-radius:var(--r,14px);padding:11px 8px;text-align:center}
+.tally b{display:block;font-size:24px;font-weight:800;line-height:1.1}
+.tally small{font-size:11px;font-weight:650}
+.t-bad{background:#fdeceb;color:#b4342b}
+.t-watch{background:#fdf3e2;color:#8a5a12}
+.t-ok{background:var(--green-wash);color:var(--green-ink)}
+.find{border:1px solid var(--line);border-left-width:5px;border-radius:var(--r,14px);
+  padding:13px 15px;margin:10px 0;background:var(--card)}
+.find.defect{border-left-color:#b4342b}
+.find.monitor{border-left-color:#c58b2a}
+.find.ok{border-left-color:var(--green)}
+.find .flab{font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase}
+.find.defect .flab{color:#b4342b}
+.find.monitor .flab{color:#8a5a12}
+.find.ok .flab{color:var(--green-ink)}
+.find .fnote{margin-top:7px;white-space:pre-wrap;font-size:15px}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]) .t-bad{background:#33201e;color:#e8827a}
+  :root:not([data-theme="light"]) .t-watch{background:#3a2d16;color:#e8c37c}
+}
+:root[data-theme="dark"] .t-bad{background:#33201e;color:#e8827a}
+:root[data-theme="dark"] .t-watch{background:#3a2d16;color:#e8c37c}

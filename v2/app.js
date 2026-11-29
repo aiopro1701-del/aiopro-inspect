@@ -565,15 +565,69 @@
   }
 
   function estLink(d) {
-    return location.origin + location.pathname.replace(/[^/]*$/, '') + 'sign.html?d=' + encodeURIComponent(d.share_id);
+    var page = d.kind === 'inspection' ? 'report.html' : 'sign.html';
+    return location.origin + location.pathname.replace(/[^/]*$/, '') + page + '?d=' + encodeURIComponent(d.share_id);
+  }
+
+  /* An inspection is a record, not a thing to edit. He reads it back and
+     sends it on. */
+  var VERDICT = { defect: 'needs attention', monitor: 'keep an eye on it', ok: 'in good order' };
+  var VRANK = { defect: 0, monitor: 1, ok: 2 };
+
+  function reportView(d) {
+    state.sendingDoc = { id: d.id, share_id: d.share_id, number: d.number, kind: 'inspection',
+                         customer: (d.payload || {}).customer || {} };
+    var pl = d.payload || {}, c = pl.customer || {};
+    var items = (pl.items || []).filter(function (i) { return i.verdict; })
+      .sort(function (a, b) { return (VRANK[a.verdict] != null ? VRANK[a.verdict] : 3) -
+                                     (VRANK[b.verdict] != null ? VRANK[b.verdict] : 3); });
+    var n = { defect: 0, monitor: 0, ok: 0 };
+    items.forEach(function (i) { if (n[i.verdict] != null) n[i.verdict]++; });
+    titleEl.textContent = d.number || 'Inspection';
+
+    var h = '<div class="card">' +
+      '<div class="t">' + esc(c.name || '') + '</div>' +
+      '<div class="s">' + esc(c.address || '') + '</div>' +
+      '<div class="tl-meta">' + esc(pl.title || '') +
+        (pl.when ? ' \u00b7 ' + esc(String(pl.when).slice(0, 10)) : '') + '</div>' +
+      '</div>' +
+      '<div class="tally">' +
+        '<div class="t-bad"><b>' + n.defect + '</b><small>need attention</small></div>' +
+        '<div class="t-watch"><b>' + n.monitor + '</b><small>to watch</small></div>' +
+        '<div class="t-ok"><b>' + n.ok + '</b><small>in good order</small></div>' +
+      '</div>';
+
+    if (items.length) {
+      h += '<div class="hd">What he found</div>';
+      items.forEach(function (i) {
+        h += '<div class="find ' + esc(i.verdict) + '">' +
+          '<div class="flab">' + esc(VERDICT[i.verdict] || i.verdict) + '</div>' +
+          '<div class="t">' + esc(i.label || i.key) + '</div>' +
+          (i.stage ? '<div class="s">' + esc(i.stage) + '</div>' : '') +
+          (i.note ? '<div class="fnote">' + esc(i.note) + '</div>' : '') +
+          '</div>';
+      });
+    } else {
+      h += '<div class="empty">Nothing was recorded on this one.</div>';
+    }
+
+    h += '<div class="actions">' +
+      '<button class="btn primary" data-act="est-send-doc">Send it to the customer</button>' +
+      '<a class="btn quiet" href="' + esc(estLink(state.sendingDoc)) + '" target="_blank" rel="noopener">See what he sees</a>' +
+      '<button class="btn ghost" data-act="est-list">Back</button>' +
+      '</div>';
+    show(h);
   }
 
   function estSendSheet(d) {
     titleEl.textContent = 'Send it';
     var url = estLink(d);
     var c = d.customer || {};
+    var isReport = d.kind === 'inspection';
     var msg = (c.name ? c.name.split(' ')[0] + ', ' : '') +
-      'here is your estimate from AIO Pro Chimney. You can read it and sign it on your phone: ' + url;
+      (isReport
+        ? 'here is the report from today\u2019s chimney inspection, with the photos: '
+        : 'here is your estimate from AIO Pro Chimney. You can read it and sign it on your phone: ') + url;
     show('<div class="card">' +
         '<div class="t">' + esc(d.number || 'Estimate') + ' · ' + estMoney(estTotalOf(d)) + '</div>' +
         '<div class="s">' + esc(c.name || '') + (c.address ? ' · ' + esc(c.address) : '') + '</div>' +
@@ -582,7 +636,7 @@
       '</div>' +
       '<div class="actions">' +
         (c.phone ? '<a class="btn primary" data-act="est-mark" href="sms:' + esc(tel(c.phone)) + '?&body=' + encodeURIComponent(msg) + '">Text it to him</a>' : '') +
-        (c.email ? '<a class="btn" data-act="est-mark" href="mailto:' + esc(c.email) + '?subject=' + encodeURIComponent('Your estimate ' + (d.number || '')) + '&body=' + encodeURIComponent(msg) + '">Email it</a>' : '') +
+        (c.email ? '<a class="btn" data-act="est-mark" href="mailto:' + esc(c.email) + '?subject=' + encodeURIComponent((isReport ? 'Your chimney report ' : 'Your estimate ') + (d.number || '')) + '&body=' + encodeURIComponent(msg) + '">Email it</a>' : '') +
         '<button class="btn" data-act="est-copy">Copy the link</button>' +
         '<a class="btn quiet" href="' + esc(url) + '" target="_blank" rel="noopener">See what he sees</a>' +
         '<button class="btn ghost" data-act="est-list">Done</button>' +
@@ -591,8 +645,9 @@
   }
 
   function estOpen(id) {
-    loading('the estimate');
+    loading('it');
     API.doc(id).then(function (d) {
+      if (d.kind === 'inspection') { reportView(d); return; }
       var pl = d.payload || {};
       estDraft = { id: d.id, share_id: d.share_id, number: d.number,
                    customer: pl.customer || {}, found: pl.found || '',
@@ -830,6 +885,7 @@
     }
     else if (a === 'est-save') estSave();
     else if (a === 'est-send') estSave(function (d) { estSendSheet(d); });
+    else if (a === 'est-send-doc') estSendSheet(state.sendingDoc);
     else if (a === 'est-copy') {
       var link = estLink(state.sendingDoc || estDraft);
       var done = function () { act.textContent = 'Copied'; setTimeout(function () { act.textContent = 'Copy the link'; }, 1600); };
