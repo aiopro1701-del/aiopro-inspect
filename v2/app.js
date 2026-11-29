@@ -76,6 +76,8 @@
       html += '<div class="hd">Money</div>' +
               '<button class="btn primary" data-act="newclosing">Close a job</button>' +
               '<button class="btn ghost" data-act="alljobs">All my jobs</button>';
+      html += '<div class="hd">On site</div>' +
+              '<button class="btn" data-act="inspect">Start an inspection</button>';
       show(html);
     }).catch(gate);
   }
@@ -389,6 +391,7 @@
     if (a === 'retry') render();
     else if (a === 'back') render();
     else if (a === 'alljobs') jobsScreen();
+    else if (a === 'inspect') { titleEl.textContent = 'Inspection'; Inspect.picker(); }
     else if (a === 'handled') {
       var id = act.getAttribute('data-id');
       act.disabled = true; act.textContent = '\u2026';
@@ -414,6 +417,9 @@
       boot();
     }
   });
+
+  global_render();
+  function global_render() { window.renderApp = render; }
 
   function boot() {
     try {

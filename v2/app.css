@@ -104,3 +104,32 @@ nav.tabs .ic{font-size:21px;line-height:1}
   padding-top:11px;font-size:19px;font-weight:800}
 .hd{font-size:12px;font-weight:800;color:var(--muted);text-transform:uppercase;
   letter-spacing:.08em;margin:22px 0 2px}
+
+/* ---- inspection ---- */
+.insp{display:flex;gap:14px;align-items:flex-start;padding-top:10px}
+.spine{flex:none;width:92px;position:sticky;top:70px}
+.spine .seg{display:flex;gap:8px;align-items:flex-start;padding:7px 0;color:var(--muted);font-size:11px;line-height:1.25}
+.spine .seg i{flex:none;width:10px;height:10px;border-radius:50%;border:2px solid var(--line);margin-top:3px;background:var(--bg)}
+.spine .seg.done i{background:var(--green);border-color:var(--green)}
+.spine .seg.cur{color:var(--ink);font-weight:800}
+.spine .seg.cur i{border-color:var(--gold);background:var(--gold)}
+.ibody{flex:1;min-width:0}
+.ilabel{font-size:26px;font-weight:800;letter-spacing:-.4px;margin:4px 0 6px;line-height:1.15}
+.ihelp{color:var(--muted);font-size:14.5px;margin-bottom:16px}
+.verdicts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px;margin:4px 0 16px}
+.v{min-height:58px;border-radius:12px;border:2px solid var(--line);background:var(--card);
+   color:var(--muted);font-size:15px;font-weight:800;cursor:pointer}
+.v-ok.on{border-color:var(--green);background:rgba(29,122,76,.12);color:var(--green)}
+.v-monitor.on{border-color:var(--gold);background:rgba(184,134,59,.14);color:var(--gold)}
+.v-defect.on{border-color:var(--red);background:rgba(179,38,30,.1);color:var(--red)}
+.shot{margin:4px 0 6px}
+.shot img{width:100%;border-radius:12px;display:block;margin-bottom:10px}
+.noshot{border:1px dashed var(--line);border-radius:12px;padding:30px;text-align:center;
+  color:var(--muted);font-size:14px;margin-bottom:10px}
+.shot label.btn{cursor:pointer}
+img.thumb{width:100%;border-radius:10px;margin-top:10px;display:block}
+@media (max-width:420px){
+  .spine{width:12px}
+  .spine .seg span{display:none}
+  .ilabel{font-size:23px}
+}
