@@ -60,40 +60,106 @@
   }
 
   /* ---------- today ---------- */
+  /* A man on a roof wants one answer: what is next. Not a menu of twelve
+     tiles. His day runs down the page in order, and the only buttons under it
+     are the three things he actually does on site. */
   function todayScreen() {
-    titleEl.textContent = 'Today';
-    loading('today');
+    var office = isOffice();
+    titleEl.textContent = office ? 'Today' : 'My day';
+    loading('your day');
     var d = today();
-    API.jobs(d, d).then(function (jobs) {
+    var work = [API.jobs(d, d)];
+    if (office) work.push(API.reviewQueue().catch(function () { return []; }));
+
+    Promise.all(work).then(function (r) {
+      var jobs = r[0] || [], review = r[1] || [];
       var html = '';
-      if (!jobs || !jobs.length) {
+
+      if (office && review.length) {
+        html += '<div class="hd">Booked by the crew &middot; needs you</div>';
+        review.forEach(function (j) {
+          html += '<div class="card"><div class="row"><div class="grow">' +
+            '<div class="t ellipsis">' + esc(j.customer_name || j.title || 'New job') + '</div>' +
+            '<div class="s ellipsis">' + esc(j.address || '') + '</div>' +
+            '<div class="s">' + esc(pretty(j.scheduled_day)) + ' &middot; booked by ' + esc(j.booked_by || '') + '</div>' +
+            '</div><span class="pill warn">new</span></div>' +
+            '<div style="height:10px"></div>' +
+            '<button class="btn quiet" data-act="reviewed" data-id="' + esc(j.id) + '">Got it</button>' +
+            '</div>';
+        });
+      }
+
+      html += '<div class="dayhead"><div class="dh-day">' + esc(pretty(d)) + '</div>' +
+              '<div class="dh-n">' + jobs.length + (jobs.length === 1 ? ' job' : ' jobs') + '</div></div>';
+
+      if (!jobs.length) {
         html += '<div class="empty">Nothing booked for today.</div>';
       } else {
-        html += '<div class="hd">' + esc(pretty(d)) + ' &middot; ' + jobs.length +
-                (jobs.length === 1 ? ' job' : ' jobs') + '</div>';
-        jobs.forEach(function (j) { html += jobCard(j); });
+        html += '<div class="timeline">';
+        jobs.forEach(function (j) { html += timelineCard(j); });
+        html += '</div>';
       }
-      html += '<div class="hd">Money</div>' +
-              '<button class="btn primary" data-act="newclosing">Close a job</button>' +
-              '<button class="btn ghost" data-act="alljobs">All my jobs</button>';
-      html += '<div class="hd">On site</div>' +
-              '<button class="btn" data-act="inspect">Start an inspection</button>';
+
+      html += '<div class="actions">' +
+        '<button class="btn primary" data-act="book">I booked a job</button>' +
+        '<button class="btn" data-act="newclosing">Close a job</button>' +
+        '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
+        (office ? '<button class="btn quiet" data-act="alljobs">The whole board</button>' : '') +
+        '</div>';
       show(html);
     }).catch(gate);
   }
 
-  function jobCard(j) {
-    var when = [j.window_from, j.window_to].filter(Boolean).map(function (t) {
-      return String(t).slice(0, 5);
-    }).join(' &ndash; ');
-    return '<div class="card tap" data-job="' + esc(j.id) + '">' +
-      '<div class="row">' +
-        '<div class="grow">' +
-          '<div class="t ellipsis">' + esc(j.title || 'Job') + '</div>' +
-          '<div class="s ellipsis">' + esc(j.address || '') + '</div>' +
-        '</div>' +
-        (when ? '<div class="s">' + when + '</div>' : '') +
+  function timelineCard(j) {
+    var t = String(j.window_from || '').slice(0, 5);
+    var t2 = String(j.window_to || '').slice(0, 5);
+    return '<div class="tl" data-job="' + esc(j.id) + '">' +
+      '<div class="tl-time">' + (t ? esc(t) : '&mdash;') + (t2 ? '<i>' + esc(t2) + '</i>' : '') + '</div>' +
+      '<div class="tl-body">' +
+        '<div class="t ellipsis">' + esc(j.customer_name || j.title || 'Job') + '</div>' +
+        '<div class="s ellipsis">' + esc(j.address || '') + '</div>' +
+        (j.customer_phone
+          ? '<div class="tl-act"><a class="btn good" href="tel:' + esc(tel(j.customer_phone)) + '">Call</a>' +
+            '<a class="btn quiet" href="sms:' + esc(tel(j.customer_phone)) + '">Text</a></div>'
+          : '') +
       '</div></div>';
+  }
+
+  /* ---------- a job the technician booked himself ---------- */
+  function bookForm() {
+    titleEl.textContent = 'A job I booked';
+    show('<div class="card">' +
+      '<div class="s">Put it in here and the office has it straight away.</div>' +
+      '<label class="f"><span>Customer</span><input id="b_name" type="text"></label>' +
+      '<label class="f"><span>Phone</span><input id="b_phone" type="tel" inputmode="tel"></label>' +
+      '<label class="f"><span>Address</span><input id="b_addr" type="text"></label>' +
+      '<label class="f"><span>What is the job</span><input id="b_title" type="text"></label>' +
+      '<label class="f"><span>Day</span><input id="b_day" type="date" value="' + today() + '"></label>' +
+      '<div class="btns2" style="margin-top:14px">' +
+        '<label class="f" style="margin:0"><span>From</span><input id="b_from" type="time"></label>' +
+        '<label class="f" style="margin:0"><span>To</span><input id="b_to" type="time"></label>' +
+      '</div>' +
+      '<label class="f"><span>Anything they told you</span><textarea id="b_note"></textarea></label>' +
+      '<div style="height:16px"></div>' +
+      '<button class="btn primary" data-act="savebook">Send it to the office</button>' +
+      '<button class="btn ghost" data-act="back">Cancel</button>' +
+      '</div>');
+  }
+
+  function saveBook() {
+    function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+    if (!v('b_name') && !v('b_addr')) { alert('A name or an address, at least.'); return; }
+    var btn = document.querySelector('[data-act="savebook"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending\u2026'; }
+    API.saveJob({
+      customer_name: v('b_name'), customer_phone: v('b_phone'), address: v('b_addr'),
+      title: v('b_title'), day: v('b_day'), from: v('b_from'), to: v('b_to'),
+      description: v('b_note')
+    }).then(function () { state.tab = 'today'; render(); })
+      .catch(function (e) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Send it to the office'; }
+        alert(e.message);
+      });
   }
 
   /* ---------- jobs ---------- */
@@ -356,6 +422,10 @@
   }
 
   /* ---------- plumbing ---------- */
+  function isOffice() {
+    return !!(state.me && (state.me.role === 'owner' || state.me.role === 'office'));
+  }
+
   function gate(e) {
     if (e && e.needsPairing) { pairScreen(); return; }
     failed(e);
@@ -365,10 +435,14 @@
     [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === state.tab);
     });
-    var office = state.me && (state.me.role === 'owner' || state.me.role === 'office');
-    var ct = document.getElementById('tab-calls');
-    if (ct) ct.style.display = office ? '' : 'none';
-    if (!office && state.tab === 'calls') state.tab = 'today';
+    /* The crew get two tabs. Every extra one is a thing to get lost in. */
+    var office = isOffice();
+    var crewTabs = { today: 1, pay: 1 };
+    [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
+      var t = b.getAttribute('data-tab');
+      b.style.display = (office || crewTabs[t]) ? '' : 'none';
+    });
+    if (!office && !crewTabs[state.tab]) state.tab = 'today';
     if (!API.hasKey()) { pairScreen(); return; }
     if (state.tab === 'today') todayScreen();
     else if (state.tab === 'calls') callsScreen();
@@ -397,6 +471,14 @@
       act.disabled = true; act.textContent = '\u2026';
       API.callHandle(id).then(function () { callsScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Done'; alert(e.message); });
+    }
+    else if (a === 'book') bookForm();
+    else if (a === 'savebook') saveBook();
+    else if (a === 'reviewed') {
+      var rid = act.getAttribute('data-id');
+      act.disabled = true; act.textContent = '\u2026';
+      API.jobReviewed(rid).then(function () { todayScreen(); })
+        .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
     else if (a === 'newclosing') closingForm();
     else if (a === 'saveclosing') saveClosing();

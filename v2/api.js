@@ -71,6 +71,12 @@
       return rpc('pay_summary', { p_key: deviceKey(), p_person: person || null, p_from: from, p_to: to });
     },
 
+    saveJob: function (payload) { return rpc('job_put', { p_key: deviceKey(), p_payload: payload }); },
+
+    reviewQueue: function () { return rpc('review_queue', { p_key: deviceKey() }); },
+
+    jobReviewed: function (id) { return rpc('job_reviewed', { p_key: deviceKey(), p_job: id }); },
+
     callQueue: function () { return rpc('call_queue', { p_key: deviceKey(), p_limit: 60 }); },
 
     callHandle: function (id, note) {
