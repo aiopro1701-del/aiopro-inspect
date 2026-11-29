@@ -534,7 +534,14 @@
         upBusy = false;
         if (!t) return;
         var live = t.trim();
-        if (live && window.AIO_BUILD && live !== window.AIO_BUILD) location.reload();
+        if (!live || !window.AIO_BUILD || live === window.AIO_BUILD) return;
+        /* Reload at most once per build. If the browser keeps handing us a
+           cached page, a second reload would only spin. */
+        var tried = '';
+        try { tried = sessionStorage.getItem('aio2.reloadedFor') || ''; } catch (e) {}
+        if (tried === live) return;
+        try { sessionStorage.setItem('aio2.reloadedFor', live); } catch (e) {}
+        location.replace(location.pathname + '?b=' + live);
       })
       .catch(function () { upBusy = false; });
   }
