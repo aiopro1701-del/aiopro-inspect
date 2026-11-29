@@ -41,45 +41,26 @@ async function quo(path: string, init: RequestInit = {}) {
   throw new Error(last || "quo unreachable");
 }
 
-async function db(path: string, init: RequestInit = {}) {
-  const r = await fetch(`${SB_URL}/rest/v1/${path}`, {
-    ...init,
+async function admin(op: string, args: Record<string, unknown> = {}) {
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/v2_admin`, {
+    method: "POST",
     headers: {
       "Content-Type": "application/json",
       apikey: SB_KEY,
       Authorization: `Bearer ${SB_KEY}`,
-      Prefer: "return=representation",
-      ...(init.headers ?? {}),
     },
+    body: JSON.stringify({ p_secret: BUS_SECRET, p_op: op, p_args: args }),
   });
   const t = await r.text();
   let j: any = null;
   try { j = t ? JSON.parse(t) : null; } catch { j = t; }
-  if (!r.ok) throw new Error(`db ${r.status}: ${t.slice(0, 250)}`);
+  if (!r.ok) throw new Error(`admin ${op} ${r.status}: ${String(t).slice(0, 200)}`);
   return j;
 }
 
-function rpc(fn: string, args: Record<string, unknown>) {
-  return db(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
-}
+const cfg = (key: string) => admin("cfg_get", { key });
+const setCfg = (key: string, value: string) => admin("cfg_set", { key, value });
 
-async function cfg(key: string): Promise<string | null> {
-  const rows = await db(`config?key=eq.${encodeURIComponent(key)}&select=value`);
-  return rows?.[0]?.value ?? null;
-}
-
-async function setCfg(key: string, value: string) {
-  await db("config", {
-    method: "POST",
-    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-    body: JSON.stringify([{ key, value }]),
-  });
-}
-
-async function brandId(): Promise<string | null> {
-  const rows = await db("brands?select=id&order=id.asc&limit=1");
-  return rows?.[0]?.id ?? null;
-}
 
 /* ---------- the three jobs ---------- */
 
@@ -112,46 +93,40 @@ async function sendText(to: string, body: string) {
 async function inbound(evt: any) {
   const type: string = evt?.type ?? "";
   const o: any = evt?.data?.object ?? evt?.data ?? {};
-  const bid = await brandId();
 
   if (type === "message.received" || type === "message.delivered") {
-    const dir = o.direction === "outgoing" ? "outgoing" : "incoming";
-    const existing = await db(`messages?provider_sid=eq.${encodeURIComponent(o.id ?? "")}&select=id`);
-    if (existing?.length) return `already have ${o.id}`;
-    await db("messages", {
-      method: "POST",
-      body: JSON.stringify([{
-        brand_id: bid, channel: "sms", provider_sid: o.id, direction: dir,
-        from_e164: o.from, to_e164: Array.isArray(o.to) ? o.to[0] : o.to,
-        body: o.text ?? o.body ?? o.content ?? "",
-        media: o.media ?? null,
-        sent_at: o.createdAt ?? new Date().toISOString(),
-        raw: o,
-      }]),
+    const res = await admin("msg_in", {
+      sid: o.id,
+      direction: o.direction === "outgoing" ? "outgoing" : "incoming",
+      from: o.from,
+      to: Array.isArray(o.to) ? o.to[0] : o.to,
+      body: o.text ?? o.body ?? o.content ?? "",
+      media: o.media ?? null,
+      at: o.createdAt ?? new Date().toISOString(),
+      raw: o,
     });
-    return `message ${o.id}`;
+    return res?.skipped ? `already have ${o.id}` : `message ${o.id}`;
   }
 
   if (type.startsWith("call.")) {
     const sid = o.id ?? o.callId;
     if (!sid) return "call with no id";
-    const rows = await db(`calls?provider_sid=eq.${encodeURIComponent(sid)}&select=id`);
-    const patch: Record<string, unknown> = { raw: o };
+    const patch: Record<string, unknown> = { sid, raw: o };
 
     if (type === "call.ringing" || type === "call.answered") {
       patch.direction = o.direction ?? "incoming";
-      patch.from_e164 = o.from;
-      patch.to_e164 = Array.isArray(o.to) ? o.to[0] : o.to;
+      patch.from = o.from;
+      patch.to = Array.isArray(o.to) ? o.to[0] : o.to;
       patch.started_at = o.createdAt ?? new Date().toISOString();
       patch.answered = type === "call.answered";
     }
     if (type === "call.completed" || type === "call.ended") {
       patch.ended_at = o.completedAt ?? new Date().toISOString();
-      if (o.duration != null) patch.duration_s = o.duration;
+      if (o.duration != null) patch.duration = o.duration;
     }
     if (type === "call.missed") patch.answered = false;
     if (type === "call.recording.completed") {
-      const rec = Array.isArray(o.media) ? o.media[0] : o.recording ?? o;
+      const rec = Array.isArray(o.media) ? o.media[0] : (o.recording ?? o);
       if (rec?.url) patch.recording_url = rec.url;
       if (rec?.id) patch.recording_sid = rec.id;
     }
@@ -161,19 +136,12 @@ async function inbound(evt: any) {
       if (lines) patch.transcript = lines;
     }
     if (type === "call.summary.completed") {
-      const s = o.summary;
-      patch.summary = Array.isArray(s) ? s.join("\n") : (s ?? o.nextSteps ?? null);
+      const sm = o.summary;
+      patch.summary = Array.isArray(sm) ? sm.join("\n") : (sm ?? o.nextSteps ?? null);
     }
 
-    if (rows?.length) {
-      await db(`calls?id=eq.${rows[0].id}`, { method: "PATCH", body: JSON.stringify(patch) });
-      return `call ${sid} updated (${type})`;
-    }
-    await db("calls", {
-      method: "POST",
-      body: JSON.stringify([{ brand_id: bid, provider: "quo", provider_sid: sid, ...patch }]),
-    });
-    return `call ${sid} logged (${type})`;
+    await admin("call_upsert", patch);
+    return `call ${sid} (${type})`;
   }
 
   return `nothing listens for ${type}`;

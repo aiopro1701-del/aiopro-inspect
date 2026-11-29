@@ -16,33 +16,25 @@ const TW_WA_FROM = Deno.env.get("TWILIO_WHATSAPP_FROM") ?? "";
 
 /* ---------- small helpers ---------- */
 
-async function db(path: string, init: RequestInit = {}) {
-  const r = await fetch(`${SB_URL}/rest/v1/${path}`, {
-    ...init,
+async function admin(op: string, args: Record<string, unknown> = {}) {
+  const r = await fetch(`${SB_URL}/rest/v1/rpc/v2_admin`, {
+    method: "POST",
     headers: {
       "Content-Type": "application/json",
       apikey: SB_KEY,
       Authorization: `Bearer ${SB_KEY}`,
-      Prefer: "return=representation",
-      ...(init.headers ?? {}),
     },
+    body: JSON.stringify({ p_secret: BUS_SECRET, p_op: op, p_args: args }),
   });
   const t = await r.text();
-  let j: unknown = null;
+  let j: any = null;
   try { j = t ? JSON.parse(t) : null; } catch { j = t; }
-  if (!r.ok) throw new Error(`db ${r.status}: ${t.slice(0, 300)}`);
-  return j as any;
-}
-
-function rpc(fn: string, args: Record<string, unknown>) {
-  return db(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+  if (!r.ok) throw new Error(`admin ${op} ${r.status}: ${String(t).slice(0, 200)}`);
+  return j;
 }
 
 async function note(eventId: number, status: string, msg: string) {
-  await db(`events?id=eq.${eventId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ status, last_error: msg.slice(0, 300) }),
-  }).catch(() => {});
+  await admin("event_note", { id: eventId, status, note: msg }).catch(() => {});
 }
 
 /* ---------- google calendar, signed with a service account ---------- */
@@ -122,26 +114,24 @@ async function cal(path: string, init: RequestInit = {}) {
 async function mirrorJob(jobId: string) {
   if (!CAL_ID || !SA_JSON) return "calendar not wired yet";
 
-  const rows = await db(`jobs?id=eq.${jobId}&select=*,people:assigned_to(name),customers:customer_id(first_name,last_name,phone_e164,address)`);
-  const j = rows?.[0];
+  const j = await admin("job", { id: jobId });
   if (!j) return "job gone";
   if (!j.scheduled_day) return "no day yet";
 
-  const who = j.people?.name ?? "Unassigned";
-  const cust = j.customer_name ||
-    [j.customers?.first_name, j.customers?.last_name].filter(Boolean).join(" ") || "Customer";
-  const addr = j.address || j.customers?.address || "";
-  const phone = j.customer_phone || j.customers?.phone_e164 || "";
-  const from = (j.window_from || "08:00").slice(0, 5);
-  const to = (j.window_to || "").slice(0, 5) ||
+  const who = j.who ?? "Unassigned";
+  const cust = j.cust ?? "Customer";
+  const addr = j.addr ?? "";
+  const phone = j.phone ?? "";
+  const from = String(j.window_from ?? "08:00").slice(0, 5);
+  const to = String(j.window_to ?? "").slice(0, 5) ||
     String(Number(from.slice(0, 2)) + 2).padStart(2, "0") + from.slice(2);
 
   const body = {
-    summary: `${who} · ${cust}${j.title ? " — " + j.title : ""}`,
+    summary: `${who} \u00b7 ${cust}${j.title ? " \u2014 " + j.title : ""}`,
     location: addr,
     description: [
       `Technician: ${who}`,
-      `Customer: ${cust}${phone ? " · " + phone : ""}`,
+      `Customer: ${cust}${phone ? " \u00b7 " + phone : ""}`,
       j.source_company ? `Source: ${j.source_company}` : "",
       j.description ? `Note: ${j.description}` : "",
       `Job ${j.id}`,
@@ -165,10 +155,7 @@ async function mirrorJob(jobId: string) {
     eventId = made.id;
   }
 
-  await db(`jobs?id=eq.${jobId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ gcal_event_id: eventId, gcal_synced_at: new Date().toISOString() }),
-  });
+  await admin("job_cal", { id: jobId, event: eventId });
   return `calendar ${eventId}`;
 }
 
@@ -202,12 +189,9 @@ async function twilio(to: string, text: string, viaWhatsApp: boolean) {
 
 /* Who hears about what. Office and owner hear everything; a technician
    hears only his own work. */
-async function audience(kind: string) {
-  const roles = kind.startsWith("call.") || kind === "job.booked"
-    ? "role=in.(owner,office)"
-    : "role=in.(owner,office)";
-  const rows = await db(`people?${roles}&active=eq.true&select=id,name,phone_e164,role`);
-  return (rows ?? []).filter((p: any) => p.phone_e164);
+async function audience(_kind: string) {
+  const rows = await admin("audience");
+  return (rows ?? []).filter((p: any) => p.phone);
 }
 
 async function tell(kind: string, text: string) {
@@ -216,7 +200,7 @@ async function tell(kind: string, text: string) {
   const chan = TW_WA_FROM ? true : false;
   const out: string[] = [];
   for (const p of people) {
-    try { await twilio(p.phone_e164, text, chan); out.push(p.name); }
+    try { await twilio(p.phone, text, chan); out.push(p.name); }
     catch (e) { out.push(`${p.name}: ${(e as Error).message}`); }
   }
   return out.join(", ");
@@ -230,11 +214,10 @@ function money(n: unknown) {
 }
 
 async function closingText(closingId: string) {
-  const rows = await db(`closings?id=eq.${closingId}&select=*,people:tech_id(name)`);
-  const c = rows?.[0];
+  const c = await admin("closing", { id: closingId });
   if (!c) return null;
-  const parts = [
-    `${c.people?.name ?? "Crew"} closed a job`,
+  return [
+    `${c.who ?? "Crew"} closed a job`,
     c.customer ? `Customer: ${c.customer}` : "",
     c.address ? `Address: ${c.address}` : "",
     `Collected: ${money(c.collected)}${c.method ? " " + c.method : ""}`,
@@ -243,36 +226,30 @@ async function closingText(closingId: string) {
     Number(c.tip) ? `Tip: ${money(c.tip)}` : "",
     c.status && c.status !== "closed" ? `Status: ${c.status}` : "",
     c.note ? `Note: ${c.note}` : "",
-  ].filter(Boolean);
-  return parts.join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 async function jobText(jobId: string, lead: string) {
-  const rows = await db(`jobs?id=eq.${jobId}&select=*,people:assigned_to(name)`);
-  const j = rows?.[0];
+  const j = await admin("job", { id: jobId });
   if (!j) return null;
   return [
     lead,
-    j.customer_name ? `Customer: ${j.customer_name}` : "",
-    j.customer_phone ? `Phone: ${j.customer_phone}` : "",
-    j.address ? `Address: ${j.address}` : "",
+    j.cust ? `Customer: ${j.cust}` : "",
+    j.phone ? `Phone: ${j.phone}` : "",
+    j.addr ? `Address: ${j.addr}` : "",
     j.title ? `Job: ${j.title}` : "",
     j.scheduled_day ? `When: ${j.scheduled_day}${j.window_from ? " " + String(j.window_from).slice(0, 5) : ""}` : "",
-    j.people?.name ? `Technician: ${j.people.name}` : "",
+    j.who ? `Technician: ${j.who}` : "",
   ].filter(Boolean).join("\n");
 }
 
 async function callText(callId: string) {
-  const rows = await db(`calls?id=eq.${callId}&select=*,customers:customer_id(first_name,last_name,address)`);
-  const c = rows?.[0];
+  const c = await admin("call", { id: callId });
   if (!c) return null;
-  const known = c.customers
-    ? [c.customers.first_name, c.customers.last_name].filter(Boolean).join(" ")
-    : "";
   return [
-    known ? `Call from ${known}` : "Call from a new number",
+    c.cust ? `Call from ${c.cust}` : "Call from a new number",
     `Number: ${c.from_e164}`,
-    c.customers?.address ? `On file: ${c.customers.address}` : "",
+    c.addr ? `On file: ${c.addr}` : "",
     c.mood ? `Sounds: ${c.mood}${c.urgency ? ` (urgency ${c.urgency})` : ""}` : "",
     c.summary ? `\n${c.summary}` : "",
   ].filter(Boolean).join("\n");
@@ -311,9 +288,7 @@ async function handle(kind: string, rowId: string, payload: any): Promise<string
       if (!r.ok || !j?.ok) throw new Error(j?.error ?? `quo send ${r.status}`);
       const sid = j.result?.id;
       if (sid) {
-        await db(`messages?id=eq.${rowId}`, {
-          method: "PATCH", body: JSON.stringify({ provider_sid: sid }),
-        }).catch(() => {});
+        await admin("msg_sid", { id: rowId, sid }).catch(() => {});
       }
       return `text sent${payload?.by ? " by " + payload.by : ""}`;
     }
