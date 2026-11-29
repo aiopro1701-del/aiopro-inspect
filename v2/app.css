@@ -274,3 +274,15 @@ button.lnk{background:none;border:0;cursor:pointer}
 .asbar{background:var(--green-wash);color:var(--green-ink);border-radius:10px;
   padding:10px 14px;margin:2px 0 14px;font-size:14px;font-weight:600;
   display:flex;justify-content:space-between;align-items:center;gap:10px}
+
+/* the field guide */
+.card.guide{cursor:pointer}
+.card.guide .gh{font-size:16px}
+.card.guide .gbody{display:none;white-space:pre-wrap;font-size:15px;
+  color:var(--ink);margin-top:10px;line-height:1.55}
+.card.guide.open .gbody{display:block}
+.card.guide mark{background:#fdf3e2;color:#8a5a12;border-radius:3px;padding:0 2px}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]) .card.guide mark{background:#3a2d16;color:#e8c37c}
+}
+:root[data-theme="dark"] .card.guide mark{background:#3a2d16;color:#e8c37c}

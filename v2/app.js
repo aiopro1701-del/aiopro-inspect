@@ -972,6 +972,72 @@
     }).catch(gate);
   }
 
+  /* ---------- the field guide ----------
+     What he would say if you called him. Searchable, offline, no guessing. */
+  function guideScreen(q) {
+    titleEl.textContent = 'Ask Refael';
+    var all = window.GUIDE || [];
+    var needle = (q || '').trim().toLowerCase();
+    var secs = needle
+      ? all.filter(function (s) {
+          return s.h.toLowerCase().indexOf(needle) >= 0 || s.t.toLowerCase().indexOf(needle) >= 0;
+        })
+      : all;
+    var html = '<div class="searchrow">' +
+      '<input id="g_q" type="search" placeholder="Price, safety, what to say\u2026" value="' + esc(q || '') + '"></div>';
+    if (!secs.length) html += '<div class="empty">Nothing on that here.</div>';
+    secs.forEach(function (s, i) {
+      var body = esc(s.t);
+      if (needle) {
+        body = body.replace(new RegExp('(' + needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark>$1</mark>');
+      }
+      html += '<div class="card guide' + (needle ? ' open' : '') + '" data-g="' + i + '">' +
+        '<div class="t gh">' + esc(s.h) + '</div>' +
+        '<div class="gbody">' + body + '</div></div>';
+    });
+    html += '<div class="actions"><button class="btn ghost" data-act="back">Back</button></div>';
+    show(html);
+  }
+
+  /* ---------- the business ---------- */
+  function settingsScreen() {
+    titleEl.textContent = 'The business';
+    loading('your details');
+    API.brand().then(function (b) {
+      state.brand = b || {};
+      show('<div class="card">' +
+          '<label class="f"><span>Name customers see</span><input id="b_name" type="text" value="' + esc(b.name || '') + '"></label>' +
+          '<label class="f"><span>Legal name</span><input id="b_legal" type="text" value="' + esc(b.legal_name || '') + '"></label>' +
+          '<label class="f"><span>Phone</span><input id="b_phone" type="tel" value="' + esc(b.phone || '') + '"></label>' +
+          '<label class="f"><span>Email</span><input id="b_email" type="email" value="' + esc(b.email || '') + '"></label>' +
+          '<label class="f"><span>Website</span><input id="b_site" type="url" value="' + esc(b.website || '') + '"></label>' +
+          '<label class="f"><span>Address</span><input id="b_addr" type="text" value="' + esc(b.address || '') + '"></label>' +
+        '</div>' +
+        '<div class="hd">What the crew earns</div>' +
+        '<div class="card"><div class="btns2">' +
+          '<label class="f" style="margin:0"><span>Our own lead</span><input id="b_rate" type="number" step="0.01" value="' + esc(b.rate != null ? b.rate : '') + '"></label>' +
+          '<label class="f" style="margin:0"><span>A dispatcher</span><input id="b_rates" type="number" step="0.01" value="' + esc(b.rate_supplier != null ? b.rate_supplier : '') + '"></label>' +
+        '</div><div class="s">0.40 means 40 percent.</div></div>' +
+        '<div class="actions">' +
+          '<button class="btn primary" data-act="brand-save">Save</button>' +
+          '<button class="btn ghost" data-act="back">Back</button></div>');
+    }).catch(gate);
+  }
+
+  function brandSave() {
+    function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+    var btn = document.querySelector('[data-act="brand-save"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
+    API.saveBrand({ name: v('b_name'), legal_name: v('b_legal'), phone: v('b_phone'),
+                    email: v('b_email'), website: v('b_site'), address: v('b_addr'),
+                    rate: v('b_rate'), rate_supplier: v('b_rates') })
+      .then(function () { moreScreen(); })
+      .catch(function (e) {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
+        alert(e.message);
+      });
+  }
+
   /* ---------- more ---------- */
   /* Five tabs is the most a thumb should have to choose between. Everything
      that is not daily lives one tap in from here. */
@@ -989,6 +1055,9 @@
       '<button class="btn" data-act="go-calls">Calls to return</button>' +
       '<button class="btn" data-act="alljobs">The whole board</button>' +
       '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
+      '<div style="height:18px"></div>' +
+      '<button class="btn" data-act="go-guide">Ask Refael</button>' +
+      (owner ? '<button class="btn quiet" data-act="go-settings">The business</button>' : '') +
       '<div style="height:18px"></div>' +
       '<button class="btn quiet" data-act="theme">Switch light / dark</button>' +
       '<button class="btn ghost" data-act="unpair">Unpair this phone</button>');
@@ -1032,6 +1101,18 @@
     else moreScreen();
   }
 
+  document.addEventListener('input', function (ev) {
+    if (ev.target && ev.target.id === 'g_q') {
+      clearTimeout(window.__gt);
+      var v = ev.target.value;
+      window.__gt = setTimeout(function () {
+        guideScreen(v);
+        var el = document.getElementById('g_q');
+        if (el) { el.focus(); el.setSelectionRange(v.length, v.length); }
+      }, 260);
+    }
+  });
+
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && ev.target && ev.target.id === 'e_q') {
       ev.preventDefault();
@@ -1045,6 +1126,9 @@
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
     if (cust) { customerScreen(cust.getAttribute('data-cust')); return; }
+
+    var gc = ev.target.closest && ev.target.closest('.card.guide');
+    if (gc) { gc.classList.toggle('open'); return; }
 
     var jb = ev.target.closest && ev.target.closest('.boardc[data-job]');
     if (jb && isOffice()) { jobSheet(jb.getAttribute('data-job')); return; }
@@ -1079,6 +1163,9 @@
     else if (a === 'go-pay') payScreen();
     else if (a === 'go-chase') chaseScreen();
     else if (a === 'job-save') jobSave();
+    else if (a === 'go-guide') guideScreen();
+    else if (a === 'go-settings') settingsScreen();
+    else if (a === 'brand-save') brandSave();
     else if (a === 'go-crew') { state.asPerson = null; crewScreen(); }
     else if (a === 'key-new') {
       act.disabled = true; act.textContent = '\u2026';
