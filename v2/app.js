@@ -380,6 +380,14 @@
         '<option value="">&mdash;</option><option value="cash">Cash</option><option value="check">Check</option>' +
         '<option value="card">Card</option><option value="zelle">Zelle</option><option value="other">Other</option>' +
       '</select></label>' +
+      '<div class="hd2">If they paid in two ways</div>' +
+      '<div class="btns2">' +
+        '<label class="f" style="margin:0"><span>Second amount</span><input id="c_amt2" type="number" inputmode="decimal" step="0.01"></label>' +
+        '<label class="f" style="margin:0"><span>Paid by</span><select id="c_method2">' +
+          '<option value="">&mdash;</option><option value="cash">Cash</option><option value="check">Check</option>' +
+          '<option value="card">Card</option><option value="zelle">Zelle</option><option value="other">Other</option>' +
+        '</select></label>' +
+      '</div>' +
       '<label class="f"><span>Tip</span><input id="c_tip" type="number" inputmode="decimal" step="0.01"></label>' +
       '<label class="f"><span>Parts</span><input id="c_parts" type="number" inputmode="decimal" step="0.01"></label>' +
       '<label class="f"><span>Who paid for the parts</span><select id="c_payer">' +
@@ -388,6 +396,7 @@
       '<label class="f"><span>Where the job came from</span><select id="c_src">' +
         '<option value="aio">Our own lead</option><option value="supplier">A dispatcher</option>' +
       '</select></label>' +
+      '<label class="f"><span>Cash already handed to the office</span><input id="c_cashin" type="number" inputmode="decimal" step="0.01"></label>' +
       '<label class="f"><span>Note</span><textarea id="c_note"></textarea></label>' +
       '<div style="height:16px"></div>' +
       '<button class="btn primary" data-act="saveclosing">Save this closing</button>' +
@@ -401,7 +410,8 @@
       customer: v('c_cust'), address: v('c_addr'), day: v('c_day'),
       status: v('c_status'), collected: v('c_coll'), job_total: v('c_coll'),
       method: v('c_method'), tip: v('c_tip'), parts_amount: v('c_parts'),
-      parts_paid_by: v('c_payer'), job_source: v('c_src'), note: v('c_note')
+      parts_paid_by: v('c_payer'), job_source: v('c_src'), note: v('c_note'),
+      amount2: v('c_amt2'), method2: v('c_method2'), cash_in: v('c_cashin')
     };
     if (!payload.customer && !payload.address) { alert('Put a name or an address on it.'); return; }
     if (payload.status === 'paid' && !Number(payload.collected)) {
