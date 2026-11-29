@@ -158,3 +158,21 @@ img.thumb{width:100%;border-radius:10px;margin-top:10px;display:block}
 .tl-act .btn{min-height:44px;font-size:14.5px}
 .actions{margin-top:26px;padding-top:18px;border-top:1px solid var(--line)}
 .actions .btn+.btn{margin-top:10px}
+
+
+/* a job on the day column: name, what it is, where, and three quiet links */
+.tl-what{font-size:14px;color:var(--green-ink);margin-top:1px}
+.tl-meta{font-size:12px;color:var(--muted);margin-top:3px}
+.tl-act{display:flex;gap:16px;margin-top:9px}
+.tl-act .lnk{font-size:14px;font-weight:600;color:var(--green);text-decoration:none;padding:3px 0}
+.tl-act .lnk:active{opacity:.6}
+main.wrap{padding-bottom:34px}
+.actions{padding-bottom:18px}
+
+
+/* the tab bar carries words, not a row of little pictures */
+nav.tabs button{position:relative}
+nav.tabs button.on::before{
+  content:'';position:absolute;top:0;left:50%;transform:translateX(-50%);
+  width:26px;height:3px;border-radius:0 0 3px 3px;background:var(--green)}
+nav.tabs button{font-size:13px;font-weight:600;letter-spacing:.01em}

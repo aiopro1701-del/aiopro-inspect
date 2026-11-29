@@ -81,7 +81,7 @@
           html += '<div class="card"><div class="row"><div class="grow">' +
             '<div class="t ellipsis">' + esc(j.customer_name || j.title || 'New job') + '</div>' +
             '<div class="s ellipsis">' + esc(j.address || '') + '</div>' +
-            '<div class="s">' + esc(pretty(j.scheduled_day)) + ' &middot; booked by ' + esc(j.booked_by || '') + '</div>' +
+            '<div class="s">' + esc(pretty(j.scheduled_day)) + (j.booked_by ? ' &middot; booked by ' + esc(j.booked_by) : '') + '</div>' +
             '</div><span class="pill warn">new</span></div>' +
             '<div style="height:10px"></div>' +
             '<button class="btn quiet" data-act="reviewed" data-id="' + esc(j.id) + '">Got it</button>' +
@@ -113,14 +113,22 @@
   function timelineCard(j) {
     var t = String(j.window_from || '').slice(0, 5);
     var t2 = String(j.window_to || '').slice(0, 5);
+    /* The office needs to see whose job it is. The technician already knows. */
+    var meta = [];
+    if (isOffice() && (j.who || j.tech_name)) meta.push(j.who || j.tech_name);
+    if (j.source_company) meta.push(j.source_company);
     return '<div class="tl" data-job="' + esc(j.id) + '">' +
       '<div class="tl-time">' + (t ? esc(t) : '&mdash;') + (t2 ? '<i>' + esc(t2) + '</i>' : '') + '</div>' +
       '<div class="tl-body">' +
         '<div class="t ellipsis">' + esc(j.customer_name || j.title || 'Job') + '</div>' +
+        (j.title && j.customer_name ? '<div class="tl-what ellipsis">' + esc(j.title) + '</div>' : '') +
         '<div class="s ellipsis">' + esc(j.address || '') + '</div>' +
+        (meta.length ? '<div class="tl-meta ellipsis">' + esc(meta.join(' \u00b7 ')) + '</div>' : '') +
         (j.customer_phone
-          ? '<div class="tl-act"><a class="btn good" href="tel:' + esc(tel(j.customer_phone)) + '">Call</a>' +
-            '<a class="btn quiet" href="sms:' + esc(tel(j.customer_phone)) + '">Text</a></div>'
+          ? '<div class="tl-act"><a class="lnk" href="tel:' + esc(tel(j.customer_phone)) + '">Call</a>' +
+            '<a class="lnk" href="sms:' + esc(tel(j.customer_phone)) + '">Text</a>' +
+            (j.address ? '<a class="lnk" target="_blank" rel="noopener" href="https://maps.google.com/?q=' + encodeURIComponent(j.address) + '">Map</a>' : '') +
+            '</div>'
           : '') +
       '</div></div>';
   }
