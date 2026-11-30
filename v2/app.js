@@ -186,6 +186,9 @@
     var out = [];
     if (when) out.push(['Confirm the time',
       'Hi ' + who + ', this is AIO Pro Chimney. We are set for ' + when + ' at ' + addr + '. See you then.']);
+    out.push(['They cancelled - confirm it',
+      'Hi ' + who + ', AIO Pro Chimney here. Your appointment' + (when ? ' for ' + when : '') +
+      ' is cancelled and nothing is booked on our side. Thank you for letting us know.']);
     out.push(['On my way',
       'Hi ' + who + ', AIO Pro Chimney here. I am on my way to ' + addr + ', about 20 minutes out.']);
     out.push(['Running late',
