@@ -1142,7 +1142,10 @@
     loading('your messages');
     API.threads().then(function (rows) {
       rows = rows || [];
-      var html = dialPad();
+      var html = '<div class="card warn-note">' +
+        '<b>The phone is not live yet.</b>' +
+        '<div class="s">Do not use this screen for customers yet. Keep calling and texting from your own phone ' +
+        'until the business number is switched on.</div></div>' + dialPad();
       if (!rows.length) {
         html += '<div class="hd">Conversations</div><div class="empty">No messages yet.</div>';
       } else {

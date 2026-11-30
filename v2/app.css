@@ -360,3 +360,6 @@ button.lnk{background:none;border:0;cursor:pointer}
 .paid-big { font-size: 1.5rem; font-weight: 800; }
 .paid-sum { font-size: 1.1rem; font-weight: 700; color: var(--good); margin: 4px 0 6px; }
 .paid-sent { margin-top: 10px; font-weight: 700; color: var(--good); }
+
+.warn-note { border-color: var(--warn, #c98a00); background: rgba(201,138,0,.06); }
+.warn-note b { color: var(--warn, #c98a00); }
