@@ -1102,8 +1102,8 @@
       return (daysSince(b.due) || -9999) - (daysSince(a.due) || -9999);
     });
 
-    var cold = rows.filter(function (r) { return (daysSince(r.due) || 0) > 90; });
-    var late = rows.filter(function (r) { var d = daysSince(r.due) || 0; return d > 0 && d <= 90; });
+    var cold = rows.filter(function (r) { return (daysSince(r.due) || 0) > 45; });
+    var late = rows.filter(function (r) { var d = daysSince(r.due) || 0; return d > 0 && d <= 45; });
     var soon = rows.filter(function (r) { return (daysSince(r.due) || 0) <= 0; });
 
     var html = '<div class="card"><label class="f" style="margin:0">' +
@@ -1123,8 +1123,8 @@
       html += block('Chase these', late);
       html += block('Not due yet', soon);
       if (cold.length) {
-        html += '<div class="hd">Gone cold &mdash; over 90 days (' + cold.length + ')</div>' +
-          '<div class="card"><div class="s">These have been sitting for more than three months. ' +
+        html += '<div class="hd">Gone quiet &mdash; over six weeks (' + cold.length + ')</div>' +
+          '<div class="card"><div class="s">These have been sitting more than six weeks with no answer. ' +
           'Clearing them marks each one dead; nothing is deleted and they stay on the customer.</div>' +
           '<div style="height:10px"></div>' +
           '<button class="btn ghost" data-act="chase-cold">Clear all ' + cold.length + '</button></div>';
@@ -1149,9 +1149,9 @@
   /* Clearing the cold ones. One at a time, so a failure in the middle leaves
      the rest as they were and he can see how far it got. */
   function chaseCold() {
-    var cold = (CHASE.rows || []).filter(function (r) { return (daysSince(r.due) || 0) > 90; });
+    var cold = (CHASE.rows || []).filter(function (r) { return (daysSince(r.due) || 0) > 45; });
     if (!cold.length) return;
-    if (!confirm('Mark ' + cold.length + ' estimates older than 90 days as dead? They stay on the customer, they just stop asking you.')) return;
+    if (!confirm('Mark ' + cold.length + ' estimates older than six weeks as dead? They stay on the customer, they just stop asking you.')) return;
     var btn = document.querySelector('[data-act="chase-cold"]');
     var done = 0;
     function step() {
