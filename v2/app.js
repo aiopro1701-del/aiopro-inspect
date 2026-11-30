@@ -324,6 +324,7 @@
     var c = jobCustomer();
     return { name: c.name, address: c.address, phone: c.phone, email: '',
              items: [{ what: '', price: '' }], paid: 0, sent: false,
+             docId: '', number: '', share: '',
              job: (state.onJob || {}).id || null };
   }
 
@@ -380,6 +381,23 @@
         '<div class="s">' + esc(INV.name || '') + (INV.address ? ' \u00b7 ' + esc(INV.address) : '') + '</div>' +
         (INV.sent ? '<div class="paid-sent">Receipt sent</div>' : '') +
         '</div>';
+
+      /* The branded invoice is the company's own document, with its number
+         and its letterhead. It goes out from Refael and from nobody else. */
+      if (INV.number) {
+        h += '<div class="card good-note"><b>Invoice ' + esc(INV.number) + '</b>' +
+          '<div class="s">Issued on the company letterhead.</div>' +
+          (INV.share ? '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="sign.html?d=' +
+            esc(INV.share) + '">Open the invoice</a></div>' : '') +
+          '</div>';
+      } else if (role() === 'owner') {
+        h += '<button class="btn" data-act="iv-issue">Issue the branded invoice</button>';
+      } else {
+        h += '<div class="card"><b>The branded invoice goes out from Refael.</b>' +
+          '<div class="s">The payment is recorded against this job. Refael issues the ' +
+          'invoice on the company letterhead - send the customer the receipt below.</div></div>';
+      }
+
       h += '<div class="actions">' +
         (INV.phone
           ? '<a class="btn primary" data-act="iv-sent" href="sms:' + esc(tel(INV.phone)) + '?&body=' +
@@ -403,6 +421,34 @@
     return 'AIO Pro Chimney - receipt for ' + (INV.name || 'your chimney work') + '.\n' +
            (lines.length ? lines.join('\n') + '\n' : '') +
            'Paid ' + money(INV.paid) + ' on the card today. Thank you.';
+  }
+
+  /* Only the owner may put the company's name on an invoice. */
+  function invIssue() {
+    if (role() !== 'owner') { alert('A branded invoice goes out from Refael only.'); return; }
+    invRead();
+    var lines = (INV.items || []).filter(function (i) { return i.what || Number(i.price); })
+      .map(function (i) { return { title: i.what, detail: '', price: Number(i.price) || 0 }; });
+    if (!lines.length) { alert('There is nothing on the invoice.'); return; }
+    var btn = document.querySelector('[data-act="iv-issue"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Issuing…'; }
+    API.saveDoc({
+      id: INV.docId || '',
+      kind: 'invoice',
+      title: INV.name || '',
+      payload: {
+        customer: { name: INV.name, address: INV.address, phone: INV.phone, email: INV.email },
+        options: lines,
+        paid: INV.paid || 0,
+        paidOn: new Date().toISOString().slice(0, 10)
+      }
+    }).then(function (r) {
+      INV.docId = r.id; INV.number = r.number || ''; INV.share = r.share_id || '';
+      invScreen();
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Issue the branded invoice'; }
+      alert(e.message);
+    });
   }
 
   function invCharge() {
@@ -1889,6 +1935,7 @@
     else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', price: '' }); invScreen(); }
     else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
     else if (a === 'iv-charge') invCharge();
+    else if (a === 'iv-issue') invIssue();
     else if (a === 'iv-sent') { INV.sent = true; setTimeout(invScreen, 600); }
     else if (a === 'iv-needphone') alert('Put his number in first and the receipt can go to him.');
     else if (a === 'iv-close') {
