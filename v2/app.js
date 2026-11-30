@@ -46,7 +46,7 @@
         '\u2019s app <button class="lnk" data-act="as-off">Stop</button></div>'
       : '';
   }
-  function show(html) { view.innerHTML = asBar() + html; }
+  function show(html) { view.innerHTML = asBar() + html; keepSave(); }
   function loading(what) {
     show('<div class="empty">Loading ' + esc(what || '') + '&hellip;</div>');
   }
@@ -77,6 +77,7 @@
      tiles. His day runs down the page in order, and the only buttons under it
      are the three things he actually does on site. */
   function todayScreen() {
+    mark('tab');
     var office = isOffice();
     titleEl.textContent = office ? 'Today' : 'My day';
     loading('your day');
@@ -155,6 +156,7 @@
     var j = SAYS[String(id)];
     if (!j) { return; }
     state.onJob = j;
+    mark('job', id);
     titleEl.textContent = j.customer_name || 'Job';
     var t = String(j.window_from || '').slice(0, 5);
     var t2 = String(j.window_to || '').slice(0, 5);
@@ -304,6 +306,7 @@
      roof. He is not booking it into the diary - he is doing the work now. */
   function newWork() {
     state.onJob = null;
+    mark('newwork');
     titleEl.textContent = 'New job';
     show('<div class="card"><div class="s">For a customer who is not on your day. ' +
         'Pick what you are doing and fill in the name as you go.</div></div>' +
@@ -349,6 +352,7 @@
 
   function invScreen(fresh) {
     if (fresh || !INV) INV = invBlank();
+    mark('inv');
     titleEl.textContent = 'Payment';
     var h = '<div class="card">' +
       '<label class="f"><span>Customer</span><input id="iv_name" type="text" value="' + esc(INV.name || '') + '"></label>' +
@@ -472,6 +476,7 @@
 
   /* ---------- a job the technician booked himself ---------- */
   function bookForm() {
+    mark('book');
     titleEl.textContent = 'A job I booked';
     show('<div class="card">' +
       '<div class="s">Put it in here and the office has it straight away.</div>' +
@@ -984,6 +989,7 @@
   }
 
   function estimatesScreen(q) {
+    mark('tab');
     titleEl.textContent = 'My Work';
     if (typeof q === 'string') WORK.q = q;
     if (WORK.rows) { workDraw(); return; }
@@ -1005,6 +1011,7 @@
 
   function estimateForm(d) {
     estDraft = d || estDraft || estBlank();
+    mark('estform');
     titleEl.textContent = estDraft.id ? 'Estimate' : 'New estimate';
     var c = estDraft.customer || {};
     var h = '<div class="card">' +
@@ -1230,6 +1237,7 @@
   }
 
   function estOpen(id) {
+    mark('doc', id);
     loading('it');
     API.doc(id).then(function (d) {
       if (d.kind === 'inspection' || d.kind === 'report') { reportView(d); return; }
@@ -1299,6 +1307,7 @@
   }
 
   function dialPad() {
+    mark('dial');
     var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
     var h = '<div class="card pad">' +
       '<div class="pad-num">' + (DIAL ? esc(dialPretty(DIAL)) : '<i>Type a number</i>') + '</div>' +
@@ -1835,7 +1844,17 @@
       invRead();
       var tt = document.getElementById('iv_total');
       if (tt) tt.textContent = money(invTotal());
+      keepSave();
       return;
+    }
+    /* every other field he types into is remembered too, so a phone call in
+       the middle of an invoice does not cost him the invoice */
+    if (ev.target && /^iv_(name|addr|phone|email)$/.test(ev.target.id || '')) {
+      invRead(); keepSave(); return;
+    }
+    if (ev.target && (/^e_/.test(ev.target.id || '') || /e_o_/.test(ev.target.className || ''))) {
+      try { estDraft = estRead(); } catch (e) {}
+      keepSave(); return;
     }
     if (ev.target && ev.target.id === 'e_q') {
       WORK.q = ev.target.value;
@@ -1879,7 +1898,7 @@
 
   document.addEventListener('click', function (ev) {
     var tab = ev.target.closest && ev.target.closest('nav.tabs button');
-    if (tab) { state.tab = tab.getAttribute('data-tab'); render(); return; }
+    if (tab) { keepCatch(); state.tab = tab.getAttribute('data-tab'); mark('tab'); render(); return; }
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
     if (cust) { customerScreen(cust.getAttribute('data-cust')); return; }
@@ -2057,6 +2076,82 @@
   global_render();
   function global_render() { window.renderApp = render; }
 
+  /* ---------- the app remembers where he was ----------
+     A man puts the phone in his pocket, takes a call, comes back. The browser
+     may have thrown the page away while it was backgrounded. Nothing he was in
+     the middle of is allowed to disappear with it, so every screen writes down
+     where it is and what is half-typed, and the app opens there again. */
+
+  var KEEP = 'aio2.where';
+  var VIEW = { name: 'tab', arg: null };
+  var keepOn = false;
+
+  function mark(name, arg) { VIEW = { name: name, arg: arg == null ? null : arg }; }
+
+  function keepSave() {
+    if (!keepOn) return;
+    try {
+      localStorage.setItem(KEEP, JSON.stringify({
+        at: Date.now(),
+        tab: state.tab,
+        view: VIEW,
+        job: state.onJob || null,
+        inv: INV,
+        est: estDraft,
+        work: { q: WORK.q, filter: WORK.filter }
+      }));
+    } catch (e) {}
+  }
+
+  function keepLoad() {
+    try {
+      var raw = localStorage.getItem(KEEP);
+      if (!raw) return null;
+      var s = JSON.parse(raw);
+      if (!s || !s.at || Date.now() - s.at > 12 * 3600 * 1000) return null;
+      return s;
+    } catch (e) { return null; }
+  }
+
+  /* Read whatever is on screen back into the model before the page can die. */
+  function keepCatch() {
+    try {
+      if (document.getElementById('iv_name') && INV) invRead();
+      if (document.getElementById('e_name')) estDraft = estRead();
+    } catch (e) {}
+    keepSave();
+  }
+
+  function reopen(s) {
+    var v = s.view || {};
+    if (s.inv) INV = s.inv;
+    if (s.est) estDraft = s.est;
+    if (s.job) state.onJob = s.job;
+    if (s.work) { WORK.q = s.work.q || ''; WORK.filter = s.work.filter || 'all'; }
+    state.tab = s.tab || 'today';
+    try {
+      if (v.name === 'job' && state.onJob && state.onJob.id) {
+        SAYS[String(state.onJob.id)] = state.onJob;
+        jobOpen(state.onJob.id); return true;
+      }
+      if (v.name === 'inv' && INV) { invScreen(); return true; }
+      if (v.name === 'estform' && estDraft) { estimateForm(estDraft); return true; }
+      if (v.name === 'newwork') { newWork(); return true; }
+      if (v.name === 'doc' && v.arg) { estOpen(v.arg); return true; }
+      if (v.name === 'dial') { dialPad(); return true; }
+      if (v.name === 'book') { bookForm(); return true; }
+    } catch (e) {}
+    return false;
+  }
+
+  /* The moment the phone backgrounds the page, write everything down. This is
+     the last chance - the browser may never run our code again. */
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) keepCatch();
+  });
+  window.addEventListener('pagehide', keepCatch);
+  window.addEventListener('blur', keepCatch);
+
   function boot() {
     try {
       var th = localStorage.getItem('aio2.theme');
@@ -2067,7 +2162,9 @@
     API.me().then(function (m) {
       state.me = m;
       whoEl.textContent = (m && m.name) || '';
-      render();
+      var where = keepLoad();
+      keepOn = true;
+      if (!(where && reopen(where))) render();
     }).catch(gate);
   }
 
