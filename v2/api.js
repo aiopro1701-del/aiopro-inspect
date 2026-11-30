@@ -123,6 +123,10 @@
       });
       return rpc('docs_for', { p_key: deviceKey(), p_q: q || null });
     },
+    work: function (q) {
+      if (asPerson()) return viewAs('docs');
+      return rpc('v2_work', { p_key: deviceKey(), p_q: q || null, p_limit: 600 });
+    },
     doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
     saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },
     docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },

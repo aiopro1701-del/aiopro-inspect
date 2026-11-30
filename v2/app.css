@@ -363,3 +363,14 @@ button.lnk{background:none;border:0;cursor:pointer}
 
 .warn-note { border-color: var(--warn, #c98a00); background: rgba(201,138,0,.06); }
 .warn-note b { color: var(--warn, #c98a00); }
+
+/* My Work */
+.chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 12px;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:0 0 auto;border:1px solid var(--line,#d8dbe0);background:#fff;color:#444;
+  border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;white-space:nowrap}
+.chip.on{background:#111;border-color:#111;color:#fff}
+.btn.big{font-size:17px;padding:16px}
+.wrow{padding-bottom:10px}
+.wfoot{margin-top:8px;padding-top:8px;border-top:1px solid var(--line,#eceef1)}
+.wfile{font-weight:600}

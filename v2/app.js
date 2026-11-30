@@ -853,35 +853,98 @@
     return { cls: 'quiet', txt: 'draft' };
   }
 
-  function estimatesScreen(q) {
-    titleEl.textContent = 'Estimates';
-    loading('your estimates');
-    API.docs(q).then(function (rows) {
-      rows = rows || [];
-      var html = '<div class="searchrow">' +
-        '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(q || '') + '"></div>' +
-        '<button class="btn primary" data-act="est-new">Write an estimate</button>';
+  /* My Work - everything he has produced, split the way he asked: invoices,
+     estimates, inspections and reports, each with its date and the file
+     itself one tap away. */
 
-      if (!rows.length) {
-        html += '<div class="empty">' + (q ? 'Nothing matches that.' : 'No estimates yet.') + '</div>';
-      } else {
-        html += '<div class="hd">' + rows.length + (rows.length === 1 ? ' estimate' : ' estimates') + '</div>';
-        rows.forEach(function (d) {
-          var w = estWhere(d);
-          html += '<div class="card tap" data-doc="' + esc(d.id) + '">' +
-            '<div class="row"><div class="grow">' +
-              '<div class="t ellipsis">' + esc(d.customer || d.number || 'Estimate') + '</div>' +
-              '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
-              '<div class="tl-meta">' + esc(d.number || '') +
-                (d.by ? ' · ' + esc(d.by) : '') +
-                (d.signer ? ' · ' + esc(d.signer) : '') + '</div>' +
-            '</div>' +
-            '<div class="estright"><div class="estsum">' + estMoney(d.total) + '</div>' +
-              '<span class="pill ' + w.cls + '">' + w.txt + '</span></div>' +
-            '</div></div>';
-        });
-      }
-      show(html);
+  var WORK = { rows: null, q: '', filter: 'all' };
+
+  var WORK_KINDS = [
+    { key: 'invoice',    label: 'Invoices',               match: ['invoice'] },
+    { key: 'estimate',   label: 'Estimates',              match: ['estimate'] },
+    { key: 'inspection', label: 'Inspections & reports',  match: ['inspection', 'report'] }
+  ];
+
+  function workDate(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d)) return '';
+    var now = new Date();
+    var same = d.getFullYear() === now.getFullYear();
+    return d.toLocaleDateString('en-US', same
+      ? { month: 'short', day: 'numeric' }
+      : { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function workFile(d) {
+    if (!d.share_id) return '';
+    var page = (d.kind === 'inspection' || d.kind === 'report') ? 'report.html' : 'sign.html';
+    return '<a class="lnk wfile" target="_blank" rel="noopener" href="' + page + '?d=' + esc(d.share_id) + '">Open the file</a>';
+  }
+
+  function workRow(d) {
+    var w = estWhere(d);
+    var money = (d.total && Number(d.total) > 0) ? estMoney(d.total) : '';
+    return '<div class="card wrow" data-doc="' + esc(d.id) + '">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t ellipsis">' + esc(d.customer || d.number || 'Document') + '</div>' +
+        '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
+        '<div class="tl-meta">' + esc(workDate(d.at)) +
+          (d.number ? ' · ' + esc(d.number) : '') +
+          (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
+      '</div>' +
+      '<div class="estright">' +
+        (money ? '<div class="estsum">' + money + '</div>' : '') +
+        '<span class="pill ' + w.cls + '">' + w.txt + '</span>' +
+      '</div></div>' +
+      (d.share_id ? '<div class="wfoot">' + workFile(d) + '</div>' : '') +
+      '</div>';
+  }
+
+  function workDraw() {
+    var rows = WORK.rows || [];
+    var n = String(WORK.q || '').trim().toLowerCase();
+    if (n) rows = rows.filter(function (d) {
+      return [d.customer, d.address, d.number].join(' ').toLowerCase().indexOf(n) >= 0;
+    });
+
+    var groups = WORK_KINDS.map(function (g) {
+      return { g: g, list: rows.filter(function (d) { return g.match.indexOf(d.kind) >= 0; }) };
+    });
+
+    var html = '<div class="searchrow">' +
+      '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(WORK.q || '') + '"></div>' +
+      '<button class="btn primary big" data-act="newwork">New work</button>';
+
+    html += '<div class="chips">' +
+      '<button class="chip' + (WORK.filter === 'all' ? ' on' : '') + '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>';
+    groups.forEach(function (x) {
+      html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') + '" data-act="wk-filter" data-k="' + x.g.key + '">' +
+        x.g.label + ' ' + x.list.length + '</button>';
+    });
+    html += '</div>';
+
+    var any = 0;
+    groups.forEach(function (x) {
+      if (WORK.filter !== 'all' && WORK.filter !== x.g.key) return;
+      if (!x.list.length) return;
+      any += x.list.length;
+      html += '<div class="hd">' + x.g.label + ' · ' + x.list.length + '</div>';
+      x.list.forEach(function (d) { html += workRow(d); });
+    });
+
+    if (!any) html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
+    show(html);
+  }
+
+  function estimatesScreen(q) {
+    titleEl.textContent = 'My Work';
+    if (typeof q === 'string') WORK.q = q;
+    if (WORK.rows) { workDraw(); return; }
+    loading('your work');
+    API.work().then(function (rows) {
+      WORK.rows = rows || [];
+      workDraw();
     }).catch(gate);
   }
 
@@ -1659,6 +1722,17 @@
       if (tt) tt.textContent = money(invTotal());
       return;
     }
+    if (ev.target && ev.target.id === 'e_q') {
+      WORK.q = ev.target.value;
+      clearTimeout(window.__wt);
+      var wv = ev.target.value;
+      window.__wt = setTimeout(function () {
+        workDraw();
+        var el = document.getElementById('e_q');
+        if (el) { el.focus(); el.setSelectionRange(wv.length, wv.length); }
+      }, 200);
+      return;
+    }
     if (ev.target && ev.target.id === 'ch_q') {
       CHASE.q = ev.target.value;
       clearTimeout(window.__ct);
@@ -1684,7 +1758,7 @@
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && ev.target && ev.target.id === 'e_q') {
       ev.preventDefault();
-      estimatesScreen(ev.target.value || '');
+      ev.target.blur();
     }
   });
 
@@ -1815,7 +1889,8 @@
     else if (a === 'msg-send') msgSend();
     else if (a === 'msg-back') { state.tab = 'inbox'; render(); }
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
-    else if (a === 'est-search') estimatesScreen((document.getElementById('e_q') || {}).value || '');
+    else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); workDraw(); }
+    else if (a === 'wk-reload') { WORK.rows = null; estimatesScreen(); }
     else if (a === 'est-new') { estDraft = estBlank(); estimateForm(estDraft); }
     else if (a === 'est-add-opt') {
       estDraft = estRead();
