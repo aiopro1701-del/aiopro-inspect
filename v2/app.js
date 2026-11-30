@@ -496,7 +496,9 @@
       .map(function (i) { return i.what; }).join(', ') || 'Chimney work';
     var btn = document.querySelector('[data-act="iv-charge"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Asking Square…'; }
-    API.squareLink(t, what, INV.job).then(function (r) {
+    API.squareLink(t, what, INV.job, {
+      name: INV.name, phone: INV.phone, email: INV.email, address: INV.address
+    }).then(function (r) {
       SQ.amount = t; SQ.link = r.url; SQ.open = true; SQ.from = 'invoice';
       sqSheet();
       if (btn) { btn.disabled = false; btn.textContent = 'Take the card'; }

@@ -134,6 +134,10 @@
       return rpc('catalog_put', { p_key: deviceKey(), p_name: name,
                                   p_descr: descr || '', p_price: Number(price) || 0 });
     },
+    docPhotos: function (id) { return rpc('doc_photos', { p_key: deviceKey(), p_doc: id }); },
+    saveDocPhotos: function (id, photos) {
+      return rpc('doc_photos_put', { p_key: deviceKey(), p_doc: id, p_photos: photos || [] });
+    },
     doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
     saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },
     docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },
@@ -173,7 +177,7 @@
       }).catch(function () { /* never let the calendar hold up the app */ });
     },
 
-    squareLink: function (amount, what, job) {
+    squareLink: function (amount, what, job, buyer) {
       /* The link has to be made by talking to Square, which the database
          cannot do and wait for an answer. The office function does it, with
          the token that never leaves the server. */
@@ -183,7 +187,8 @@
         headers: { 'Content-Type': 'application/json', 'apikey': cfg.key,
                    'Authorization': 'Bearer ' + cfg.key },
         body: JSON.stringify({ op: 'link', key: deviceKey(), amount: amount,
-                               what: what || 'Chimney work', job: job || null })
+                               what: what || 'Chimney work', job: job || null,
+                               buyer: buyer || null })
       }).then(function (r) {
         return r.json().catch(function () { return null; }).then(function (d) {
           if (!r.ok || !d || d.error) throw new Error((d && d.error) || 'Square did not answer.');

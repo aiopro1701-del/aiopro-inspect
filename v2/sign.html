@@ -3,189 +3,452 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
 <title>Your estimate</title>
 <style>
-:root{--ink:#15110d;--muted:#6d6257;--line:#e6e0d8;--card:#fff;--bg:#f6f4f1;
-      --gold:#b8863b;--green:#1d7a4c;--r:14px}
+/* The estimate the customer reads and signs. White like paper whatever the
+   phone is set to, and built to print straight to a PDF. */
+:root{
+  --ink:#14201a; --muted:#5f6b64; --faint:#8b958f; --line:#e2e7e4;
+  --card:#ffffff; --bg:#f4f6f5; --paper:#ffffff;
+  --green:#0a7d4a; --green-ink:#065f37; --green-wash:#eaf6f0;
+  --red:#b4342b; --red-wash:#fdeceb;
+  --gold:#c9a227; --char:#11201a; --r:14px;
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:var(--bg);color:var(--ink);
-  font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-.wrap{max-width:680px;margin:0 auto;padding:0 16px 56px}
-.hdr{border-bottom:2.5px solid var(--ink);padding:22px 0 14px;margin-bottom:6px;
-  display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
-.biz{font-size:21px;font-weight:800;letter-spacing:-.3px}
-.biz span{display:block;font-size:11px;font-weight:600;color:var(--muted);
-  letter-spacing:.07em;text-transform:uppercase;margin-top:4px}
-.meta{text-align:right;font-size:13px;color:var(--muted)}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);
+  font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  -webkit-text-size-adjust:100%}
+.sheet{max-width:720px;margin:0 auto;background:var(--paper);min-height:100vh;
+  box-shadow:0 1px 3px rgba(0,0,0,.07);padding-bottom:116px}
+.wrap{padding:0 20px 40px}
+
+.brand{background:var(--char);color:#fff;padding:20px;display:flex;align-items:center;gap:14px}
+.brand img{width:56px;height:56px;border-radius:10px;object-fit:contain;background:#fff;
+  flex:0 0 auto;padding:3px}
+.brand .nm{font-size:20px;font-weight:800;letter-spacing:-.3px;line-height:1.2}
+.brand .kind{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--gold);margin-top:4px}
+.brand .no{margin-left:auto;text-align:right;font-size:12px;color:#c3cdc7;line-height:1.5}
+.brand .no b{display:block;font-size:15px;color:#fff;font-weight:700}
+
+.facts{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);
+  border-radius:var(--r);overflow:hidden;margin:18px 0 4px}
+.facts div{padding:12px 14px;border-bottom:1px solid var(--line)}
+.facts div:nth-child(odd){border-right:1px solid var(--line)}
+.facts div:nth-last-child(-n+2){border-bottom:0}
+.facts span{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--faint);margin-bottom:3px}
+.facts b{font-weight:650;font-size:15px}
+
+h2{font-size:12px;font-weight:800;color:var(--faint);text-transform:uppercase;
+  letter-spacing:.09em;margin:30px 0 10px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+.lede{font-size:14px;color:var(--muted);margin:-4px 0 12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
   padding:16px;margin:14px 0}
-h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
-  letter-spacing:.08em;margin:26px 0 8px}
-.opt{display:flex;gap:14px;align-items:flex-start;background:var(--card);
-  border:2px solid var(--line);border-radius:var(--r);padding:16px;margin:12px 0;cursor:pointer}
-.opt.on{border-color:var(--green);background:rgba(29,122,76,.05)}
-.opt input{width:26px;height:26px;margin:2px 0 0;flex:none;accent-color:var(--green)}
-.opt .t{font-weight:750;font-size:17px}
-.opt .d{color:var(--muted);font-size:14px;margin-top:5px;white-space:pre-wrap}
-.opt .p{font-weight:800;font-size:19px;margin-top:10px;font-variant-numeric:tabular-nums}
-.bar{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);
-  margin:0 -16px;padding:14px 16px calc(14px + env(safe-area-inset-bottom,0px))}
-.bar .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
-.bar .lbl{color:var(--muted);font-size:14px}
-.bar .tot{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums}
-button{width:100%;min-height:54px;border:0;border-radius:12px;background:var(--ink);
-  color:#fff;font-size:17px;font-weight:700;cursor:pointer}
-button[disabled]{opacity:.4}
-button.sec{background:transparent;color:var(--ink);border:1px solid var(--line)}
-input[type=text]{width:100%;min-height:52px;padding:12px 14px;font-size:17px;
-  border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)}
-label.f{display:block;margin:14px 0 0}
-label.f span{display:block;font-size:12px;font-weight:700;color:var(--muted);
-  text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+.found{white-space:pre-wrap}
+
+.opt{border:1.5px solid var(--line);border-radius:var(--r);padding:0;margin:12px 0;
+  overflow:hidden;break-inside:avoid}
+.opt.on{border-color:var(--green);box-shadow:0 0 0 3px var(--green-wash)}
+.opt .head{display:flex;gap:12px;align-items:flex-start;padding:15px 16px;cursor:pointer;
+  background:#fafbfa;border-bottom:1px solid var(--line)}
+.opt.on .head{background:var(--green-wash)}
+.opt .head input{width:22px;height:22px;margin:1px 0 0;flex:0 0 auto;accent-color:var(--green)}
+.opt .head .t{font-weight:750;font-size:17px;line-height:1.3}
+.opt .head .sub{font-size:13px;color:var(--muted);margin-top:2px}
+.opt .body{padding:4px 16px 14px}
+
+.li{padding:13px 0;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li .row{display:flex;gap:12px;align-items:baseline}
+.li .nm{font-weight:650;flex:1}
+.li .amt{white-space:nowrap;font-weight:650}
+.li .desc{font-size:14px;color:var(--muted);white-space:pre-wrap;margin-top:5px}
+.li .qty{font-size:12.5px;color:var(--faint);margin-top:3px}
+.li.extra{background:#fcfdfc;margin:0 -16px;padding:13px 16px;border-top:1px dashed var(--line)}
+.li.extra .pick{display:flex;gap:10px;align-items:center;font-size:13px;color:var(--green-ink);
+  font-weight:650;margin-top:8px;cursor:pointer}
+.li.extra .pick input{width:19px;height:19px;margin:0;accent-color:var(--green)}
+.tag{display:inline-block;font-size:10.5px;font-weight:800;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--gold);border:1px solid var(--gold);
+  border-radius:999px;padding:2px 8px;margin-left:8px;vertical-align:middle}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:10px}
+.shots img{width:100%;border-radius:10px;display:block;border:1px solid var(--line)}
+.sums{display:flex;justify-content:space-between;padding:7px 0;font-size:14px;color:var(--muted)}
+.sums.big{border-top:2px solid var(--ink);margin-top:8px;padding-top:12px;
+  font-size:18px;font-weight:800;color:var(--ink)}
+
+.terms{font-size:13.5px;color:var(--muted)}
+.terms p{margin:0 0 10px}
+.terms b{color:var(--ink)}
+
+input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(--line);
+  border-radius:11px;background:#fff;color:var(--ink);margin:0 0 10px}
 canvas{width:100%;height:190px;border:1px dashed var(--line);border-radius:12px;
-  background:#fff;touch-action:none;display:block}
-.sm{font-size:12.5px;color:var(--muted);line-height:1.6}
-.done{text-align:center;padding:44px 10px}
-.done .ok{font-size:46px;color:var(--green)}
-.err{background:rgba(179,38,30,.1);border:1px solid rgba(179,38,30,.3);color:#b3261e;
-  border-radius:12px;padding:12px 14px;margin:12px 0;font-size:14px}
+  background:#fcfdfc;display:block;touch-action:none}
+.sec{display:block;width:100%;font:inherit;padding:13px;border-radius:11px;
+  border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;margin-top:10px}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);
+  padding:12px 20px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -4px 18px rgba(0,0,0,.07)}
+.bar .inner{max-width:720px;margin:0 auto}
+.bar .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px}
+.bar .lbl{font-size:13px;color:var(--muted);font-weight:650}
+.bar .tot{font-size:23px;font-weight:800}
+.bar button{width:100%;font:inherit;font-weight:700;font-size:17px;padding:15px;
+  border-radius:12px;border:0;background:var(--green);color:#fff;cursor:pointer}
+.bar button:disabled{opacity:.5}
+.done{background:var(--green-wash);border:1px solid var(--green);border-radius:var(--r);
+  padding:24px;text-align:center;margin:20px 0}
+.done .ok{font-size:40px;color:var(--green-ink);line-height:1}
+.done img{max-width:250px;display:block;margin:12px auto 4px}
+.err{background:var(--red-wash);color:var(--red);border-radius:11px;padding:13px;margin-top:12px}
+.foot{color:var(--muted);font-size:12.5px;margin-top:30px;border-top:1px solid var(--line);
+  padding-top:16px;line-height:1.6}
+
+@media print{
+  @page{margin:14mm}
+  html,body{background:#fff}
+  .sheet{box-shadow:none;max-width:none;padding-bottom:0}
+  .noprint,.bar{display:none !important}
+  .brand,.opt.on .head,.done{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 </style>
 </head>
 <body>
-<div class="wrap" id="root"><div class="card">Loading&hellip;</div></div>
-
-<script src="config.js?v=2"></script>
+<div class="sheet"><div id="root"><div class="wrap">
+  <p style="color:#5f6b64;padding:28px 0">Loading your estimate&hellip;</p>
+</div></div></div>
+<script src="config.js"></script>
 <script>
 (function () {
   'use strict';
   var root = document.getElementById('root');
-  var share = new URLSearchParams(location.search).get('id') || '';
-  var doc = null, picked = {}, pad = null, strokes = 0;
+  var q = new URLSearchParams(location.search);
+  /* The app sends ?d=. Older links used ?id=. Both open. */
+  var share = q.get('d') || q.get('id') || '';
+  var LOGO = 'https://aioprochimney.com/images/logo.jpg';
+  var doc = null, photos = {}, picked = {}, extras = {}, pad = null, strokes = 0;
 
-  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){
-    return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c];});}
-  function money(n){return '$'+Number(n||0).toLocaleString('en-US',
-    {minimumFractionDigits:2,maximumFractionDigits:2});}
-
-  function rpc(fn,args){
-    return fetch(CONFIG.url+'/rest/v1/rpc/'+fn,{method:'POST',
-      headers:{'Content-Type':'application/json','apikey':CONFIG.key,
-               'Authorization':'Bearer '+CONFIG.key},
-      body:JSON.stringify(args)}).then(function(r){
-      return r.text().then(function(t){
-        var d=null; try{d=t?JSON.parse(t):null;}catch(e){d=t;}
-        if(!r.ok) throw new Error((d&&(d.message||d.hint))||('server said '+r.status));
-        return d;});});
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function money(n) {
+    return '$' + (Number(n) || 0).toLocaleString('en-US',
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function num(v) {
+    var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''));
+    return isFinite(n) ? n : 0;
+  }
+  function day(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d)) return String(s).slice(0, 10);
+    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  }
+  function rpc(fn, args) {
+    return fetch(CONFIG.url + '/rest/v1/rpc/' + fn, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.key,
+                 Authorization: 'Bearer ' + CONFIG.key },
+      body: JSON.stringify(args)
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) { d = t; }
+        if (!r.ok) throw new Error((d && (d.message || d.hint)) || ('server said ' + r.status));
+        return d;
+      });
+    });
   }
 
-  function total(){
-    var opts=(doc.payload&&doc.payload.options)||[], s=0;
-    Object.keys(picked).forEach(function(i){ if(picked[i]) s+=Number((opts[i]||{}).price||0); });
+  /* An option is a heading with priced lines under it. Estimates written in
+     the older builder carry one price on the option itself; both read here. */
+  function lines(o) {
+    if (o && o.items && o.items.length) return o.items;
+    return [{ name: o.title || o.name || '', desc: o.detail || '',
+              qty: 1, price: o.price, opt: false }];
+  }
+  function lineTotal(it) { return (num(it.qty) || 1) * num(it.price); }
+
+  function optTotal(o, i) {
+    var tax = num((doc.payload || {}).tax);
+    var sub = 0;
+    lines(o).forEach(function (it, j) {
+      if (it.opt && !extras[i + ':' + j]) return;
+      sub += lineTotal(it);
+    });
+    var taxed = Math.max(0, sub - num(o.disc));
+    return taxed + taxed * tax / 100;
+  }
+
+  function grand() {
+    var opts = (doc.payload || {}).options || [], s = 0;
+    opts.forEach(function (o, i) { if (picked[i]) s += optTotal(o, i); });
     return s;
   }
 
-  function render(){
-    var b=doc.brand||{}, pl=doc.payload||{}, opts=pl.options||[];
-    var cust=pl.customer||{};
-    var h='';
-    h+='<div class="hdr"><div class="biz">'+esc(b.name||'')+'<span>'+esc(doc.kind||'estimate')+'</span></div>'+
-       '<div class="meta">'+esc(b.phone||'')+(b.email?'<br>'+esc(b.email):'')+
-       (pl.no?'<br>#'+esc(pl.no):'')+'</div></div>';
+  if (!share) {
+    root.innerHTML = '<div class="wrap"><div class="err">This link is incomplete.</div></div>';
+    return;
+  }
 
-    if(cust.name||cust.address){
-      h+='<div class="card"><div style="font-weight:750">'+esc(cust.name||'')+'</div>'+
-         '<div class="sm">'+esc(cust.address||'')+'</div></div>';
+  Promise.all([
+    rpc('v2_doc_public_get', { p_share: share }),
+    rpc('v2_doc_public_photos', { p_share: share }).catch(function () { return []; })
+  ]).then(function (r) {
+    doc = r[0];
+    if (!doc) throw new Error('We could not find this estimate.');
+    (r[1] || []).forEach(function (p) { (photos[p.item] = photos[p.item] || []).push(p.data); });
+    /* A single option is what he is proposing, so it starts ticked. */
+    var opts = (doc.payload || {}).options || [];
+    if (opts.length === 1) picked[0] = true;
+    (doc.choices || []).forEach(function (i) { picked[Number(i)] = true; });
+    render();
+  }).catch(function (e) {
+    root.innerHTML = '<div class="wrap"><div class="err">' + esc(e.message) + '</div></div>';
+  });
+
+  function head() {
+    var b = doc.brand || {}, pl = doc.payload || {};
+    return '<div class="brand">' +
+      '<img src="' + LOGO + '" alt="">' +
+      '<div><div class="nm">' + esc(b.name || 'AIO Pro Chimney') + '</div>' +
+      '<div class="kind">' + (doc.kind === 'invoice' ? 'Invoice' : 'Estimate') + '</div></div>' +
+      '<div class="no">' + (doc.number || pl.no ? '<b>#' + esc(doc.number || pl.no) + '</b>' : '') +
+        esc(day(pl.visitDate || doc.created_at)) + '</div>' +
+      '</div>';
+  }
+
+  function factBlock() {
+    var pl = doc.payload || {}, c = pl.customer || {}, b = doc.brand || {};
+    return '<div class="facts">' +
+      '<div><span>Prepared for</span><b>' + esc(c.name || '—') + '</b></div>' +
+      '<div><span>Date</span><b>' + esc(day(pl.visitDate || doc.created_at) || '—') + '</b></div>' +
+      '<div><span>Property</span><b>' + esc(c.address || '—') + '</b></div>' +
+      '<div><span>Prepared by</span><b>' + esc(pl.preparedBy || b.name || 'AIO Pro Chimney') + '</b></div>' +
+      '</div>';
+  }
+
+  function terms() {
+    return '<h2>Terms and conditions</h2><div class="terms">' +
+      '<p><b>Code compliance.</b> The work is carried out to current fire and venting ' +
+        'practice. Where your system was built to an older standard we will tell you, ' +
+        'and what it takes to bring it up to date.</p>' +
+      '<p><b>Hidden conditions.</b> This price covers what could be seen and reached on ' +
+        'the day. Anything concealed behind masonry, framing or finishes can only be ' +
+        'priced once it is opened up.</p>' +
+      '<p><b>Accidental damage.</b> Old masonry, crowns and clay tile can be fragile. We ' +
+        'work carefully, but we cannot guarantee that already-failing material will ' +
+        'survive being worked on.</p>' +
+      '<p><b>Change orders.</b> Any work beyond what is written here is quoted and ' +
+        'agreed with you in writing before it starts.</p>' +
+      '</div>';
+  }
+
+  function footer() {
+    var b = doc.brand || {};
+    return '<div class="foot"><b>All In One Pro LLC</b>, trading as ' +
+      esc(b.name || 'AIO Pro Chimney') +
+      (b.phone ? ' &middot; ' + esc(b.phone) : '') +
+      (b.email ? ' &middot; ' + esc(b.email) : '') +
+      '<br>CSIA &amp; NCSG member. Fully insured.</div>';
+  }
+
+  function render() {
+    var pl = doc.payload || {}, opts = pl.options || [];
+    var h = head() + '<div class="wrap">' + factBlock();
+
+    if (pl.found) {
+      h += '<h2>What we found</h2><div class="card found">' + esc(pl.found) + '</div>';
     }
-    if(pl.found){ h+='<h2>What we found</h2><div class="card sm" style="white-space:pre-wrap">'+esc(pl.found)+'</div>'; }
 
-    if(doc.signed_at){
-      h+='<div class="done"><div class="ok">&#10003;</div>'+
-         '<h2 style="margin-top:10px">Signed</h2>'+
-         '<div class="sm">Signed by '+esc(doc.signer_name||'')+'. We will call to book it.</div></div>';
-      root.innerHTML=h; return;
+    if (doc.signed_at) {
+      h += '<div class="done"><div class="ok">&#10003;</div>' +
+        '<div style="font-weight:800;font-size:19px;margin-top:8px">Signed and accepted</div>' +
+        '<div style="font-size:14px;color:#5f6b64;margin-top:4px">By ' +
+          esc(doc.signer_name || 'the customer') + ' on ' + esc(day(doc.signed_at)) + '</div>' +
+        (doc.signature ? '<img src="' + esc(doc.signature) + '" alt="">' : '') +
+        '</div>';
+      h += optionBlocks(opts, true) + terms() +
+        '<div class="noprint"><button class="sec" id="pdf">Save this as a PDF</button></div>' +
+        footer() + '</div>';
+      root.innerHTML = h;
+      wirePdf();
+      return;
     }
 
-    h+='<h2>Choose what you would like done</h2>'+
-       '<div class="sm" style="margin-bottom:4px">You can pick more than one. The total updates as you go.</div>';
-    opts.forEach(function(o,i){
-      h+='<label class="opt'+(picked[i]?' on':'')+'" data-i="'+i+'">'+
-           '<input type="checkbox" data-i="'+i+'"'+(picked[i]?' checked':'')+'>'+
-           '<div><div class="t">'+esc(o.title||('Option '+(i+1)))+'</div>'+
-           (o.detail?'<div class="d">'+esc(o.detail)+'</div>':'')+
-           '<div class="p">'+money(o.price)+'</div></div></label>';
-    });
+    h += '<h2>' + (opts.length > 1 ? 'Choose what you would like done' : 'What we propose') + '</h2>';
+    if (opts.length > 1) {
+      h += '<div class="lede">Tick what you want. You can take more than one, ' +
+           'and the total at the bottom follows along.</div>';
+    }
+    h += optionBlocks(opts, false);
+    h += terms();
 
-    h+='<h2>Sign</h2><div class="card">'+
-       '<label class="f"><span>Your full name</span><input type="text" id="nm" autocomplete="name"></label>'+
-       '<label class="f"><span>Sign with your finger</span></label>'+
-       '<canvas id="pad"></canvas>'+
-       '<div style="height:8px"></div>'+
-       '<button class="sec" id="clr" type="button">Clear signature</button>'+
-       '<div class="sm" style="margin-top:12px">By signing you accept the options ticked above '+
-       'and the price shown. You will get a copy of this whole page by email.</div>'+
-       '</div><div id="err"></div>';
+    h += '<h2>Sign to accept</h2><div class="card noprint">' +
+      '<input type="text" id="nm" placeholder="Your full name" autocomplete="name">' +
+      '<canvas id="pad"></canvas>' +
+      '<button class="sec" id="clr" type="button">Clear signature</button>' +
+      '<div style="font-size:13px;color:#5f6b64;margin-top:12px">By signing you accept the ' +
+        'work ticked above at the price shown, and the terms on this page. ' +
+        'A signed copy comes straight back to us and stays on your file.</div>' +
+      '</div><div id="err"></div>';
 
-    h+='<div class="bar"><div class="row"><span class="lbl">Accepted total</span>'+
-       '<span class="tot" id="tot">'+money(total())+'</span></div>'+
-       '<button id="go" type="button">Sign and accept</button></div>';
+    h += '<div class="noprint"><button class="sec" id="pdf">Save this as a PDF</button></div>';
+    h += footer() + '</div>';
 
-    root.innerHTML=h;
+    h += '<div class="bar noprint"><div class="inner"><div class="row">' +
+      '<span class="lbl">' + (opts.length > 1 ? 'Your total' : 'Total') + '</span>' +
+      '<span class="tot" id="tot">' + money(grand()) + '</span></div>' +
+      '<button id="go" type="button">Sign and accept</button></div></div>';
+
+    root.innerHTML = h;
     setupPad();
-    document.getElementById('clr').onclick=function(){clearPad();};
-    document.getElementById('go').onclick=submit;
-    [].forEach.call(root.querySelectorAll('input[type=checkbox]'),function(cb){
-      cb.onchange=function(){
-        picked[cb.getAttribute('data-i')]=cb.checked;
-        cb.closest('.opt').classList.toggle('on',cb.checked);
-        document.getElementById('tot').textContent=money(total());
+    wirePdf();
+    document.getElementById('clr').onclick = clearPad;
+    document.getElementById('go').onclick = submit;
+    wirePicks();
+  }
+
+  function optionBlocks(opts, readOnly) {
+    var h = '';
+    opts.forEach(function (o, i) {
+      var many = opts.length > 1;
+      var on = !!picked[i];
+      h += '<div class="opt' + (on ? ' on' : '') + '" data-o="' + i + '">';
+      h += '<label class="head">' +
+        (readOnly || !many ? '' :
+          '<input type="checkbox" data-o="' + i + '"' + (on ? ' checked' : '') + '>') +
+        '<div><div class="t">' + esc(o.name || o.title || ('Option ' + (i + 1))) + '</div>' +
+        '<div class="sub">' + money(optTotal(o, i)) + '</div></div></label>';
+
+      h += '<div class="body">';
+      lines(o).forEach(function (it, j) {
+        var key = (it.key || (o.name || i) + '#' + j);
+        var shots = photos[key] || photos[it.key] || [];
+        var isExtra = !!it.opt;
+        var takenExtra = !!extras[i + ':' + j];
+        h += '<div class="li' + (isExtra ? ' extra' : '') + '">' +
+          '<div class="row"><div class="nm">' + esc(it.name || 'The work') +
+            (isExtra ? '<span class="tag">Optional extra</span>' : '') + '</div>' +
+          '<div class="amt">' + money(lineTotal(it)) + '</div></div>' +
+          (num(it.qty) > 1 ? '<div class="qty">' + num(it.qty) + ' × ' +
+            money(num(it.price)) + '</div>' : '') +
+          (it.desc ? '<div class="desc">' + esc(it.desc) + '</div>' : '') +
+          (shots.length ? '<div class="shots">' + shots.map(function (d) {
+            return '<img src="' + esc(d) + '" alt="">';
+          }).join('') + '</div>' : '') +
+          (isExtra && !readOnly
+            ? '<label class="pick"><input type="checkbox" data-x="' + i + ':' + j + '"' +
+              (takenExtra ? ' checked' : '') + '> Add this to my job</label>' : '') +
+          '</div>';
+      });
+
+      if (num(o.disc)) {
+        h += '<div class="sums"><span>Discount</span><span>−' +
+             money(num(o.disc)) + '</span></div>';
+      }
+      h += '<div class="sums big"><span>' + (many ? 'Option total' : 'Total') + '</span>' +
+           '<span>' + money(optTotal(o, i)) + '</span></div>';
+      h += '</div></div>';
+    });
+    return h;
+  }
+
+  function refresh() {
+    var opts = (doc.payload || {}).options || [];
+    opts.forEach(function (o, i) {
+      var el = root.querySelector('.opt[data-o="' + i + '"]');
+      if (!el) return;
+      el.classList.toggle('on', !!picked[i]);
+      var sub = el.querySelector('.head .sub');
+      if (sub) sub.textContent = money(optTotal(o, i));
+      var big = el.querySelector('.sums.big span:last-child');
+      if (big) big.textContent = money(optTotal(o, i));
+    });
+    var t = document.getElementById('tot');
+    if (t) t.textContent = money(grand());
+  }
+
+  function wirePicks() {
+    [].forEach.call(root.querySelectorAll('input[data-o]'), function (cb) {
+      cb.onchange = function () { picked[cb.getAttribute('data-o')] = cb.checked; refresh(); };
+    });
+    [].forEach.call(root.querySelectorAll('input[data-x]'), function (cb) {
+      cb.onchange = function () {
+        extras[cb.getAttribute('data-x')] = cb.checked;
+        var i = cb.getAttribute('data-x').split(':')[0];
+        if (cb.checked) picked[i] = true;
+        var top = root.querySelector('input[data-o="' + i + '"]');
+        if (top && cb.checked) top.checked = true;
+        refresh();
       };
     });
   }
 
-  function setupPad(){
-    var c=document.getElementById('pad');
-    var r=c.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
-    c.width=r.width*dpr; c.height=r.height*dpr;
-    var x=c.getContext('2d'); x.scale(dpr,dpr);
-    x.lineWidth=2.6; x.lineCap='round'; x.lineJoin='round'; x.strokeStyle='#15110d';
-    pad={el:c,ctx:x}; strokes=0;
-    var drawing=false;
-    function pos(e){var b=c.getBoundingClientRect();
-      var t=e.touches?e.touches[0]:e; return {x:t.clientX-b.left,y:t.clientY-b.top};}
-    function down(e){drawing=true;strokes++;var p=pos(e);x.beginPath();x.moveTo(p.x,p.y);e.preventDefault();}
-    function move(e){if(!drawing)return;var p=pos(e);x.lineTo(p.x,p.y);x.stroke();e.preventDefault();}
-    function up(){drawing=false;}
-    c.addEventListener('mousedown',down); c.addEventListener('mousemove',move);
-    window.addEventListener('mouseup',up);
-    c.addEventListener('touchstart',down,{passive:false});
-    c.addEventListener('touchmove',move,{passive:false});
-    c.addEventListener('touchend',up);
-  }
-  function clearPad(){ if(!pad)return; pad.ctx.clearRect(0,0,pad.el.width,pad.el.height); strokes=0; }
-
-  function submit(){
-    var err=document.getElementById('err');
-    err.innerHTML='';
-    var name=(document.getElementById('nm').value||'').trim();
-    var chosen=Object.keys(picked).filter(function(i){return picked[i];}).map(Number).sort();
-    if(!chosen.length){ err.innerHTML='<div class="err">Tick at least one option first.</div>'; return; }
-    if(name.length<2){ err.innerHTML='<div class="err">Please put your full name in.</div>'; return; }
-    if(strokes===0){ err.innerHTML='<div class="err">Please sign in the box.</div>'; return; }
-
-    var go=document.getElementById('go');
-    go.disabled=true; go.textContent='Sending…';
-    rpc('v2_doc_public_sign',{p_share:share,p_name:name,
-        p_choices:chosen,p_signature:pad.el.toDataURL('image/png'),
-        p_date:new Date().toISOString().slice(0,10)})
-      .then(function(){ doc.signed_at=new Date().toISOString(); doc.signer_name=name; render(); })
-      .catch(function(e){ go.disabled=false; go.textContent='Sign and accept';
-        err.innerHTML='<div class="err">'+esc(e.message)+'</div>'; });
+  function wirePdf() {
+    var p = document.getElementById('pdf');
+    if (p) p.onclick = function () { window.print(); };
   }
 
-  if(!share){ root.innerHTML='<div class="card">This link is missing its document.</div>'; return; }
-  rpc('v2_doc_public_get',{p_share:share})
-    .then(function(d){ doc=d; render(); })
-    .catch(function(e){ root.innerHTML='<div class="card">'+esc(e.message)+'</div>'; });
+  function setupPad() {
+    var c = document.getElementById('pad');
+    if (!c) return;
+    var r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    c.width = r.width * dpr; c.height = r.height * dpr;
+    var x = c.getContext('2d'); x.scale(dpr, dpr);
+    x.lineWidth = 2.6; x.lineCap = 'round'; x.lineJoin = 'round'; x.strokeStyle = '#14201a';
+    pad = { el: c, ctx: x }; strokes = 0;
+    var drawing = false;
+    function pos(e) {
+      var b = c.getBoundingClientRect(), t = e.touches ? e.touches[0] : e;
+      return { x: t.clientX - b.left, y: t.clientY - b.top };
+    }
+    function down(e) { drawing = true; strokes++; var p = pos(e); x.beginPath(); x.moveTo(p.x, p.y); e.preventDefault(); }
+    function move(e) { if (!drawing) return; var p = pos(e); x.lineTo(p.x, p.y); x.stroke(); e.preventDefault(); }
+    function up() { drawing = false; }
+    c.addEventListener('mousedown', down); c.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    c.addEventListener('touchstart', down, { passive: false });
+    c.addEventListener('touchmove', move, { passive: false });
+    c.addEventListener('touchend', up);
+  }
+  function clearPad() { if (pad) { pad.ctx.clearRect(0, 0, pad.el.width, pad.el.height); strokes = 0; } }
+
+  function submit() {
+    var err = document.getElementById('err');
+    err.innerHTML = '';
+    var name = (document.getElementById('nm').value || '').trim();
+    var opts = (doc.payload || {}).options || [];
+    var chosen = Object.keys(picked).filter(function (i) { return picked[i]; }).map(Number).sort();
+    if (opts.length > 1 && !chosen.length) {
+      err.innerHTML = '<div class="err">Please tick what you would like done.</div>'; return;
+    }
+    if (!chosen.length) chosen = [0];
+    if (name.length < 2) { err.innerHTML = '<div class="err">Please put your full name in.</div>'; return; }
+    if (!strokes) { err.innerHTML = '<div class="err">Please sign in the box.</div>'; return; }
+
+    var go = document.getElementById('go');
+    go.disabled = true; go.textContent = 'Sending…';
+    rpc('v2_doc_public_sign', {
+      p_share: share, p_name: name, p_choices: chosen,
+      p_signature: pad.el.toDataURL('image/png')
+    }).then(function () {
+      doc.signed_at = new Date().toISOString();
+      doc.signer_name = name;
+      doc.signature = pad.el.toDataURL('image/png');
+      doc.choices = chosen;
+      window.scrollTo(0, 0);
+      render();
+    }).catch(function (e) {
+      go.disabled = false; go.textContent = 'Sign and accept';
+      err.innerHTML = '<div class="err">' + esc(e.message) + '</div>';
+    });
+  }
 })();
 </script>
 </body>
