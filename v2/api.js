@@ -137,6 +137,34 @@
       return rpc('call_handle', { p_key: deviceKey(), p_call: id, p_note: note || null });
     },
 
+    /* ---- Square: taking the card on the spot ----------------------------
+       The account token never comes near this file. It lives in the office
+       database, and the phone only asks for a link to a page the customer
+       pays on. */
+    squareStatus: function () { return rpc('square_status', { p_key: deviceKey() }); },
+    squareConnect: function (token) {
+      return rpc('square_token_set', { p_key: deviceKey(), p_token: token });
+    },
+    squareLink: function (amount, what, job) {
+      /* The link has to be made by talking to Square, which the database
+         cannot do and wait for an answer. The office function does it, with
+         the token that never leaves the server. */
+      var cfg = global.CONFIG;
+      return fetch(cfg.url + '/functions/v1/pay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': cfg.key,
+                   'Authorization': 'Bearer ' + cfg.key },
+        body: JSON.stringify({ op: 'link', key: deviceKey(), amount: amount,
+                               what: what || 'Chimney work', job: job || null })
+      }).then(function (r) {
+        return r.json().catch(function () { return null; }).then(function (d) {
+          if (!r.ok || !d || d.error) throw new Error((d && d.error) || 'Square did not answer.');
+          return d;
+        });
+      });
+    },
+    squarePaid: function (id) { return rpc('square_paid', { p_key: deviceKey(), p_id: id }); },
+
     customerSearch: function (q) {
       return rpc('customer_search', { p_key: deviceKey(), p_q: q });
     },

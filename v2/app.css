@@ -286,3 +286,19 @@ button.lnk{background:none;border:0;cursor:pointer}
   :root:not([data-theme="light"]) .card.guide mark{background:#3a2d16;color:#e8c37c}
 }
 :root[data-theme="dark"] .card.guide mark{background:#3a2d16;color:#e8c37c}
+
+/* the card page, over everything, so he never leaves the closing */
+.sheet { position: fixed; inset: 0; z-index: 90; background: rgba(8,20,14,.72);
+         display: flex; flex-direction: column; }
+.sheet-top { flex: 0 0 auto; display: flex; align-items: center; gap: 10px;
+             padding: calc(env(safe-area-inset-top,0px) + 10px) 14px 10px; color: #fff; }
+.sheet-top > div:first-child { flex: 1; min-width: 0; }
+.sheet-top .s { color: rgba(255,255,255,.72); }
+.sheet-top .btn { flex: 0 0 auto; width: auto; min-height: 38px; padding: 0 14px;
+                  color: #fff; border-color: rgba(255,255,255,.35); background: transparent; }
+.sheet iframe { flex: 1; width: 100%; border: 0; background: #fff; border-radius: 14px 14px 0 0; }
+.sheet-bot { flex: 0 0 auto; display: flex; gap: 8px; background: var(--bg);
+             padding: 10px 14px calc(env(safe-area-inset-bottom,0px) + 10px); }
+.sheet-bot .btn { margin: 0; }
+.sheet-bot .btn.primary { flex: 2; }
+.sheet-bot .btn.ghost { flex: 1; }

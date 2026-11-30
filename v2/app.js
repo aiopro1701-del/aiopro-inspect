@@ -167,6 +167,7 @@
       '<button class="btn primary" data-act="savebook">Send it to the office</button>' +
       '<button class="btn ghost" data-act="back">Cancel</button>' +
       '</div>');
+    sqCheck();
   }
 
   function saveBook() {
@@ -405,6 +406,7 @@
         '<option value="">&mdash;</option><option value="cash">Cash</option><option value="check">Check</option>' +
         '<option value="card">Card</option><option value="zelle">Zelle</option><option value="other">Other</option>' +
       '</select></label>' +
+      '<div id="c_pay"></div>' +
       '<div class="hd2">If they paid in two ways</div>' +
       '<div class="btns2">' +
         '<label class="f" style="margin:0"><span>Second amount</span><input id="c_amt2" type="number" inputmode="decimal" step="0.01"></label>' +
@@ -427,6 +429,106 @@
       '<button class="btn primary" data-act="saveclosing">Save this closing</button>' +
       '<button class="btn ghost" data-act="back">Cancel</button>' +
       '</div>');
+  }
+
+
+  /* ---------- Square: the card, taken here ----------
+     The page cannot read a card itself, so Square makes a page the customer
+     pays on and we show it over this one. He never leaves the app, and when
+     it is paid the closing fills itself in. The account token stays in the
+     office database - this file is public. */
+
+  var SQ = { on: null, busy: false, link: '', id: '', amount: 0, open: false, msg: '' };
+
+  function sqFee(base) {   /* what Square keep on a payment link */
+    if (!(base > 0)) return 0;
+    return Math.round((((base + 0.30) / (1 - 0.033)) - base) * 100) / 100;
+  }
+  function sqAmount() {
+    var n = Number((document.getElementById('c_coll') || {}).value || 0);
+    if (!(n > 0)) return 0;
+    var fee = document.getElementById('c_fee');
+    var tip = Number((document.getElementById('c_tip') || {}).value || 0) || 0;
+    var total = n + tip + ((fee && fee.checked) ? sqFee(n) : 0);
+    return Math.round(total * 100) / 100;
+  }
+  function payBlock() {
+    var box = document.getElementById('c_pay');
+    if (!box) return;
+    var m = (document.getElementById('c_method') || {}).value;
+    if (m !== 'card') { box.innerHTML = ''; return; }
+    var amt = sqAmount(), fee = sqFee(Number((document.getElementById('c_coll') || {}).value || 0));
+    var checked = (document.getElementById('c_fee') || {}).checked;
+    box.innerHTML =
+      '<div class="card" style="margin:8px 0">' +
+        (SQ.on === false
+          ? '<div class="s">Square is not connected yet. Refael pastes the token once under The business.</div>'
+          : '<button class="btn primary" data-act="sq-pay"' + (SQ.busy || !amt ? ' disabled' : '') + '>' +
+              (SQ.busy ? 'Asking Square…' : 'Take ' + money(amt) + ' on the card') + '</button>' +
+            (fee ? '<label style="display:flex;align-items:center;gap:9px;margin:12px 2px 0;font-size:14px">' +
+                     '<input type="checkbox" id="c_fee"' + (checked ? ' checked' : '') + ' style="width:18px;height:18px;margin:0;flex:0 0 auto">' +
+                     'He pays the card fee (' + money(fee) + ')</label>' : '') +
+            '<div class="s" style="margin-top:8px">The card page opens over this one. He pays on your phone and you stay here.</div>') +
+        (SQ.msg ? '<div class="s" style="margin-top:8px;color:var(--green-ink)">' + esc(SQ.msg) + '</div>' : '') +
+      '</div>';
+  }
+  function sqPay() {
+    var amt = sqAmount();
+    if (!amt) { alert('Put in what he owes first.'); return; }
+    SQ.busy = true; SQ.msg = ''; payBlock();
+    var who = (document.getElementById('c_cust') || {}).value || '';
+    API.squareLink(amt, 'Chimney work' + (who ? ' — ' + who : ''), null)
+      .then(function (r) {
+        SQ.busy = false;
+        SQ.link = (r && r.url) || ''; SQ.id = (r && r.id) || ''; SQ.amount = amt;
+        if (!SQ.link) { SQ.msg = 'Square did not give a link back.'; payBlock(); return; }
+        SQ.open = true; sqSheet();
+      })
+      .catch(function (e) { SQ.busy = false; SQ.msg = e.message; payBlock(); });
+  }
+  function sqSheet() {
+    var el = document.getElementById('sqsheet');
+    if (!SQ.open) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'sqsheet'; document.body.appendChild(el); }
+    el.className = 'sheet';
+    el.innerHTML =
+      '<div class="sheet-top"><div><b>Card payment</b><div class="s">' + money(SQ.amount) + ' · on this phone</div></div>' +
+        '<button class="btn ghost" data-act="sq-close">Close</button></div>' +
+      '<iframe src="' + esc(SQ.link) + '" title="Square card payment"></iframe>' +
+      '<div class="sheet-bot">' +
+        '<button class="btn primary" data-act="sq-done">He paid ' + money(SQ.amount) + '</button>' +
+        '<button class="btn ghost" data-act="sq-fail">It did not go through</button></div>';
+  }
+  function sqDone() {
+    SQ.open = false; sqSheet();
+    var m = document.getElementById('c_method'); if (m) m.value = 'card';
+    var note = document.getElementById('c_note');
+    var tag = 'Paid ' + money(SQ.amount) + ' on the card through Square';
+    if (note && String(note.value).indexOf('Square') < 0) {
+      note.value = note.value ? note.value + ' | ' + tag : tag;
+    }
+    SQ.msg = tag + '.';
+    payBlock();
+  }
+  function sqFail() {
+    SQ.open = false; sqSheet();
+    SQ.msg = 'Nothing was taken. Try again, or take it another way.';
+    payBlock();
+  }
+  /* When Square take the card they send the customer to a page of ours
+     inside the same frame. That page is on our own origin, so it can speak
+     - and that is what turns "he says it worked" into the app knowing. */
+  window.addEventListener('message', function (ev) {
+    if (!ev || !ev.data || ev.data.aioPaid !== true) return;
+    if (String(ev.origin || '') !== location.origin) return;
+    if (!SQ.open) return;
+    sqDone();
+  });
+
+  function sqCheck() {
+    if (SQ.on !== null) { payBlock(); return; }
+    API.squareStatus().then(function (r) { SQ.on = !!(r && r.connected); payBlock(); })
+      .catch(function () { SQ.on = null; payBlock(); });
   }
 
   function saveClosing() {
@@ -1027,10 +1129,44 @@
           '<label class="f" style="margin:0"><span>Our own lead</span><input id="b_rate" type="number" step="0.01" value="' + esc(b.rate != null ? b.rate : '') + '"></label>' +
           '<label class="f" style="margin:0"><span>A dispatcher</span><input id="b_rates" type="number" step="0.01" value="' + esc(b.rate_supplier != null ? b.rate_supplier : '') + '"></label>' +
         '</div><div class="s">0.40 means 40 percent.</div></div>' +
+        '<div class="hd">Taking cards &mdash; Square</div>' +
+        '<div class="card">' +
+          '<div class="s" id="sq_state">Checking\u2026</div>' +
+          '<label class="f" style="margin-top:10px"><span>Production access token</span>' +
+            '<input id="sq_tok" type="password" autocomplete="off"></label>' +
+          '<button class="btn ghost" data-act="sq-connect">Connect Square</button>' +
+          '<div class="s" style="margin-top:8px">The token is kept in the office database, never on a phone and never in the app\u2019s code. ' +
+          'It is what lets the crew take a card from inside a closing.</div>' +
+        '</div>' +
         '<div class="actions">' +
           '<button class="btn primary" data-act="brand-save">Save</button>' +
           '<button class="btn ghost" data-act="back">Back</button></div>');
+      sqSettingsState();
     }).catch(gate);
+  }
+
+  function sqSettingsState() {
+    var el = document.getElementById('sq_state'); if (!el) return;
+    API.squareStatus().then(function (r) {
+      SQ.on = !!(r && r.connected);
+      el.textContent = SQ.on ? 'Connected. The crew can take a card from a closing.'
+                             : 'Not connected yet. Paste the production access token from the Square developer console.';
+    }).catch(function () { el.textContent = 'Could not reach the office to check.'; });
+  }
+
+  function sqConnect() {
+    var i = document.getElementById('sq_tok'), t = i ? String(i.value).trim() : '';
+    if (!t) { alert('Paste the token first.'); return; }
+    var btn = document.querySelector('[data-act="sq-connect"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
+    API.squareConnect(t).then(function () {
+      if (i) i.value = '';
+      if (btn) { btn.disabled = false; btn.textContent = 'Replace the token'; }
+      SQ.on = true; sqSettingsState();
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Connect Square'; }
+      alert(e.message);
+    });
   }
 
   function brandSave() {
@@ -1129,6 +1265,11 @@
     }
   });
 
+  document.addEventListener('change', function (ev) {
+    var id = ev.target && ev.target.id;
+    if (id === 'c_method' || id === 'c_coll' || id === 'c_fee' || id === 'c_tip') payBlock();
+  });
+
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter' && ev.target && ev.target.id === 'e_q') {
       ev.preventDefault();
@@ -1176,6 +1317,11 @@
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
+    else if (a === 'sq-pay') sqPay();
+    else if (a === 'sq-close') { SQ.open = false; sqSheet(); payBlock(); }
+    else if (a === 'sq-done') sqDone();
+    else if (a === 'sq-fail') sqFail();
+    else if (a === 'sq-connect') sqConnect();
     else if (a === 'go-pay') payScreen();
     else if (a === 'go-chase') chaseScreen();
     else if (a === 'job-save') jobSave();
