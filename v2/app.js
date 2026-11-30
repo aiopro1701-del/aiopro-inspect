@@ -114,14 +114,20 @@
         html += '<div class="swipehint">Swipe for the next stop &middot; tap a stop to open it</div>';
       }
 
-      html += '<div class="actions">' +
-        '<button class="btn primary" data-act="book">I booked a job</button>' +
-        '<button class="btn" data-act="newclosing">Close a job</button>' +
-        '<button class="btn" data-act="est-new">Write an estimate</button>' +
-        '<button class="btn quiet" data-act="go-chase">Waiting on an answer</button>' +
-        '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
-        (office ? '<button class="btn quiet" data-act="alljobs">The whole board</button>' : '') +
-        '</div>';
+      /* The day screen offers only what he can actually do standing outside a
+         house. Booking work into the diary and closing a job he was never
+         given both belong somewhere else - a job is closed from inside the
+         job. The secretary's day is the opposite: hers is the diary. */
+      var sec = role() === 'office';
+      html += '<div class="actions">' + (sec
+        ? '<button class="btn primary" data-act="book">Book a job</button>' +
+          '<button class="btn" data-act="alljobs">The whole board</button>' +
+          '<button class="btn" data-act="go-calls">Calls to return</button>' +
+          '<button class="btn quiet" data-act="go-chase">Waiting on an answer</button>'
+        : '<button class="btn primary" data-act="newwork">New job</button>' +
+          '<button class="btn" data-act="pay-new">Make a payment</button>' +
+          (office ? '<button class="btn quiet" data-act="alljobs">The whole board</button>' : '')
+      ) + '</div>';
       show(html);
     }).catch(gate);
   }
@@ -291,6 +297,105 @@
   function sayClose() {
     var el = document.getElementById('saysheet');
     if (el && el.parentNode) el.parentNode.removeChild(el);
+  }
+
+  /* ---------- a customer who is not on the list ----------
+     Someone stops him in the street, a neighbour asks while he is on the
+     roof. He is not booking it into the diary - he is doing the work now. */
+  function newWork() {
+    state.onJob = null;
+    titleEl.textContent = 'New job';
+    show('<div class="card"><div class="s">For a customer who is not on your day. ' +
+        'Pick what you are doing and fill in the name as you go.</div></div>' +
+      '<div class="actions">' +
+        '<button class="btn primary" data-act="job-ins">Start an inspection</button>' +
+        '<button class="btn" data-act="job-est">Write an estimate</button>' +
+        '<button class="btn" data-act="pay-new">Make an invoice</button>' +
+        '<button class="btn ghost" data-act="back">Back</button>' +
+      '</div>');
+  }
+
+  /* ---------- the invoice, and taking the card for it ----------
+     Name, the lines of work, a total, and the card taken on this phone
+     through Square. No paper, no second app. */
+  var INV = null;
+
+  function invBlank() {
+    var c = jobCustomer();
+    return { name: c.name, address: c.address, phone: c.phone,
+             items: [{ what: '', price: '' }], paid: 0, job: (state.onJob || {}).id || null };
+  }
+
+  function invTotal() {
+    var t = 0;
+    (INV.items || []).forEach(function (i) { t += Number(i.price) || 0; });
+    return Math.round(t * 100) / 100;
+  }
+
+  function invRead() {
+    var n = document.getElementById('iv_name'); if (n) INV.name = n.value;
+    var a = document.getElementById('iv_addr'); if (a) INV.address = a.value;
+    [].forEach.call(document.querySelectorAll('.iv_what'), function (e) {
+      INV.items[Number(e.getAttribute('data-i'))].what = e.value;
+    });
+    [].forEach.call(document.querySelectorAll('.iv_price'), function (e) {
+      INV.items[Number(e.getAttribute('data-i'))].price = e.value;
+    });
+  }
+
+  function invScreen(fresh) {
+    if (fresh || !INV) INV = invBlank();
+    titleEl.textContent = 'Payment';
+    var h = '<div class="card">' +
+      '<label class="f"><span>Customer</span><input id="iv_name" type="text" value="' + esc(INV.name || '') + '"></label>' +
+      '<label class="f"><span>Address</span><input id="iv_addr" type="text" value="' + esc(INV.address || '') + '"></label>' +
+      '</div>';
+
+    h += '<div class="hd">What he is paying for</div>';
+    INV.items.forEach(function (it, i) {
+      h += '<div class="card opt-edit"><div class="btns2">' +
+        '<label class="f" style="margin:0;flex:2"><span>Work</span>' +
+          '<input class="iv_what" data-i="' + i + '" type="text" value="' + esc(it.what || '') + '"></label>' +
+        '<label class="f" style="margin:0"><span>Price</span>' +
+          '<input class="iv_price" data-i="' + i + '" type="number" inputmode="decimal" step="0.01" value="' + esc(it.price === 0 || it.price ? it.price : '') + '"></label>' +
+        '</div>' +
+        (INV.items.length > 1 ? '<button class="lnk danger" data-act="iv-del" data-i="' + i + '">Remove</button>' : '') +
+        '</div>';
+    });
+    h += '<button class="btn quiet" data-act="iv-add">Add another line</button>';
+    h += '<div class="esttotal"><span>Total</span><b id="iv_total">' + money(invTotal()) + '</b></div>';
+
+    if (INV.paid) {
+      h += '<div class="card good-note"><b>Paid ' + money(INV.paid) + ' on the card.</b>' +
+        '<div class="s">Square has emailed him the receipt. Record it so it lands in the day and in the pay report.</div></div>';
+      h += '<div class="actions">' +
+        '<button class="btn primary" data-act="iv-close">Record the closing</button>' +
+        '<button class="btn ghost" data-act="back">Done</button></div>';
+    } else {
+      h += '<div class="actions">' +
+        '<button class="btn primary" data-act="iv-charge">Take the card</button>' +
+        '<button class="btn ghost" data-act="back">Back</button></div>';
+    }
+    show(h);
+  }
+
+  function invCharge() {
+    invRead();
+    var t = invTotal();
+    if (!(t > 0)) { alert('Put a price on it first.'); return; }
+    if (!INV.name) { alert('Whose payment is it?'); return; }
+    var what = INV.items.filter(function (i) { return i.what; })
+      .map(function (i) { return i.what; }).join(', ') || 'Chimney work';
+    var btn = document.querySelector('[data-act="iv-charge"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Asking Square…'; }
+    API.squareLink(t, what, INV.job).then(function (r) {
+      SQ.amount = t; SQ.link = r.url; SQ.open = true; SQ.from = 'invoice';
+      sqSheet();
+      if (btn) { btn.disabled = false; btn.textContent = 'Take the card'; }
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Take the card'; }
+      alert(e.message);
+    });
   }
 
   /* ---------- a job the technician booked himself ---------- */
@@ -646,6 +751,12 @@
   }
   function sqDone() {
     SQ.open = false; sqSheet();
+    if (SQ.from === 'invoice') {
+      SQ.from = null;
+      INV.paid = SQ.amount;
+      invScreen();
+      return;
+    }
     var m = document.getElementById('c_method'); if (m) m.value = 'card';
     var note = document.getElementById('c_note');
     var tag = 'Paid ' + money(SQ.amount) + ' on the card through Square';
@@ -970,15 +1081,46 @@
     return d < 7 ? d + 'd' : pretty(String(iso).slice(0, 10));
   }
 
+  /* ---------- his phone ----------
+     A keypad first, because half of this job is ringing people, and under it
+     every conversation he is running with a customer. */
+  var DIAL = '';
+
+  function dialPretty(d) {
+    if (!d) return '';
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return d.slice(0, 3) + ' ' + d.slice(3);
+    if (d.length <= 10) return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6);
+    return d;
+  }
+
+  function dialPad() {
+    var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+    var h = '<div class="card pad">' +
+      '<div class="pad-num">' + (DIAL ? esc(dialPretty(DIAL)) : '<i>Type a number</i>') + '</div>' +
+      '<div class="pad-keys">';
+    keys.forEach(function (k) {
+      h += '<button class="padk" data-act="dial" data-k="' + k + '">' + k + '</button>';
+    });
+    h += '</div><div class="pad-bot">' +
+      (DIAL ? '<a class="btn good" href="tel:' + esc(DIAL) + '">Call ' + esc(dialPretty(DIAL)) + '</a>' +
+              '<a class="btn" href="sms:' + esc(DIAL) + '">Text</a>' +
+              '<button class="btn ghost" data-act="dial-del">Delete</button>'
+            : '<div class="s">The keypad dials straight from this phone.</div>') +
+      '</div></div>';
+    return h;
+  }
+
   function inboxScreen() {
-    titleEl.textContent = 'Messages';
+    titleEl.textContent = 'My phone';
     loading('your messages');
     API.threads().then(function (rows) {
       rows = rows || [];
-      var html = '';
+      var html = dialPad();
       if (!rows.length) {
-        html = '<div class="empty">No messages yet.</div>';
+        html += '<div class="hd">Conversations</div><div class="empty">No messages yet.</div>';
       } else {
+        html += '<div class="hd">Conversations</div>';
         rows.forEach(function (t) {
           html += '<div class="card tap' + (t.unread ? ' unread' : '') + '" data-thread="' + esc(t.phone) + '" data-who="' + esc(t.name || t.phone) + '">' +
             '<div class="row"><div class="grow">' +
@@ -1420,9 +1562,13 @@
       '</div>' +
       (owner ? '<button class="btn" data-act="go-pay">The money</button>' : '') +
       (owner ? '<button class="btn" data-act="go-crew">My crew</button>' : '') +
-      '<button class="btn" data-act="go-chase">Waiting on an answer</button>' +
-      '<button class="btn" data-act="go-calls">Calls to return</button>' +
+      '<div class="hd">The diary</div>' +
+      '<button class="btn" data-act="book">Book a job</button>' +
       '<button class="btn" data-act="alljobs">The whole board</button>' +
+      '<button class="btn" data-act="go-calls">Calls to return</button>' +
+      '<button class="btn" data-act="go-chase">Waiting on an answer</button>' +
+      '<div class="hd">On site</div>' +
+      '<button class="btn quiet" data-act="newclosing">Close a job</button>' +
       '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
       '<div style="height:18px"></div>' +
       '<button class="btn" data-act="go-guide">Ask Refael</button>' +
@@ -1478,6 +1624,12 @@
   }
 
   document.addEventListener('input', function (ev) {
+    if (ev.target && /iv_price|iv_what/.test(ev.target.className)) {
+      invRead();
+      var tt = document.getElementById('iv_total');
+      if (tt) tt.textContent = money(invTotal());
+      return;
+    }
     if (ev.target && ev.target.id === 'ch_q') {
       CHASE.q = ev.target.value;
       clearTimeout(window.__ct);
@@ -1549,6 +1701,29 @@
       act.disabled = true; act.textContent = '\u2026';
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
+    }
+    else if (a === 'dial') {
+      if (DIAL.length < 15) DIAL += act.getAttribute('data-k');
+      var pd = document.querySelector('.pad');
+      if (pd) { var w = document.createElement('div'); w.innerHTML = dialPad(); pd.replaceWith(w.firstChild); }
+    }
+    else if (a === 'dial-del') {
+      DIAL = DIAL.slice(0, -1);
+      var pd2 = document.querySelector('.pad');
+      if (pd2) { var w2 = document.createElement('div'); w2.innerHTML = dialPad(); pd2.replaceWith(w2.firstChild); }
+    }
+    else if (a === 'newwork') newWork();
+    else if (a === 'pay-new') invScreen(true);
+    else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', price: '' }); invScreen(); }
+    else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
+    else if (a === 'iv-charge') invCharge();
+    else if (a === 'iv-close') {
+      var iv = INV;
+      closingForm();
+      var f = function (id, v) { var e = document.getElementById(id); if (e) e.value = v; };
+      f('c_cust', iv.name); f('c_addr', iv.address || '');
+      f('c_coll', iv.paid); f('c_method', 'card');
+      f('c_note', 'Paid ' + money(iv.paid) + ' on the card through Square.');
     }
     else if (a === 'job-ins') {
       window.INSPECT_META = jobCustomer();

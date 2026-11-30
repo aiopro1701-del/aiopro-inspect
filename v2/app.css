@@ -337,3 +337,18 @@ button.lnk{background:none;border:0;cursor:pointer}
             border-radius: 16px 16px 0 0; padding: 14px 14px calc(env(safe-area-inset-bottom,0px) + 14px);
             display: block; }
 .say-list .btn { display: block; width: 100%; margin: 0 0 10px; text-align: left; }
+
+.good-note { border-color: var(--good); }
+.good-note b { color: var(--good); }
+
+/* the keypad - big targets, because he dials with gloves on */
+.pad-num { text-align: center; font-size: 1.9rem; font-weight: 800; letter-spacing: .02em;
+           min-height: 2.2rem; margin: 4px 0 14px; }
+.pad-num i { color: var(--muted); font-weight: 500; font-size: 1rem; }
+.pad-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.padk { font-size: 1.5rem; font-weight: 700; padding: 14px 0; border-radius: 14px;
+        border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.padk:active { background: var(--line); }
+.pad-bot { margin-top: 14px; display: flex; gap: 8px; align-items: center; }
+.pad-bot .btn { margin: 0; flex: 1; }
+.pad-bot .s { color: var(--muted); text-align: center; width: 100%; }
