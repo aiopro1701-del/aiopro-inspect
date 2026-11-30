@@ -219,7 +219,7 @@ canvas{width:100%;height:190px;border:1px dashed var(--line);border-radius:12px;
       '<div><div class="nm">' + esc(b.name || 'AIO Pro Chimney') + '</div>' +
       '<div class="kind">' + (doc.kind === 'invoice' ? 'Invoice' : 'Estimate') + '</div></div>' +
       '<div class="no">' + (doc.number || pl.no ? '<b>#' + esc(doc.number || pl.no) + '</b>' : '') +
-        esc(day(pl.visitDate || doc.created_at)) + '</div>' +
+        esc(day(pl.visitDate || pl.date || doc.created_at)) + '</div>' +
       '</div>';
   }
 
@@ -227,7 +227,7 @@ canvas{width:100%;height:190px;border:1px dashed var(--line);border-radius:12px;
     var pl = doc.payload || {}, c = pl.customer || {}, b = doc.brand || {};
     return '<div class="facts">' +
       '<div><span>Prepared for</span><b>' + esc(c.name || '—') + '</b></div>' +
-      '<div><span>Date</span><b>' + esc(day(pl.visitDate || doc.created_at) || '—') + '</b></div>' +
+      '<div><span>Date</span><b>' + esc(day(pl.visitDate || pl.date || doc.created_at) || '—') + '</b></div>' +
       '<div><span>Property</span><b>' + esc(c.address || '—') + '</b></div>' +
       '<div><span>Prepared by</span><b>' + esc(pl.preparedBy || b.name || 'AIO Pro Chimney') + '</b></div>' +
       '</div>';

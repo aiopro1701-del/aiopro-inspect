@@ -989,10 +989,15 @@
 
   function workDraw() {
     var rows = WORK.rows || [];
-    var n = String(WORK.q || '').trim().toLowerCase();
-    if (n) rows = rows.filter(function (d) {
-      return [d.customer, d.address, d.number].join(' ').toLowerCase().indexOf(n) >= 0;
-    });
+    var n = String(WORK.q || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (n) {
+      var bits = n.split(' ');
+      rows = rows.filter(function (d) {
+        var hay = [d.customer, d.address, d.number, d.signer, d.by]
+          .join(' ').toLowerCase().replace(/\s+/g, ' ');
+        return bits.every(function (w) { return hay.indexOf(w) >= 0; });
+      });
+    }
 
     var groups = WORK_KINDS.map(function (g) {
       return { g: g, list: rows.filter(function (d) { return g.match.indexOf(d.kind) >= 0; }) };
@@ -1204,7 +1209,10 @@
     CAT.rows = null;
 
     API.saveDoc({ id: d.id, kind: 'estimate', title: d.customer.name,
-                  payload: { customer: d.customer, found: d.found, tax: d.tax, options: d.options } })
+                  payload: { customer: d.customer, found: d.found, tax: d.tax,
+                             options: d.options,
+                             date: (estDraft && estDraft.date) || new Date().toISOString(),
+                             preparedBy: (state.me && state.me.name) || '' } })
       .then(function (r) {
         estDraft = { id: r.id, share_id: r.share_id, number: r.number,
                      customer: d.customer, found: d.found, tax: d.tax, options: d.options };
@@ -2088,7 +2096,9 @@
       } catch (e) {}
       keepSave(); return;
     }
-    if (ev.target && (/^e_/.test(ev.target.id || '') || /e_o_|il_/.test(ev.target.className || ''))) {
+    /* e_q is the search box on My Work, not a field on the estimate form. */
+    if (ev.target && ev.target.id !== 'e_q' &&
+        (/^e_/.test(ev.target.id || '') || /e_o_|il_/.test(ev.target.className || ''))) {
       try { estDraft = estNormalise(estRead()); } catch (e) {}
       keepSave(); return;
     }
