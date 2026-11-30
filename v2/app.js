@@ -1045,51 +1045,130 @@
      Two things end up here: what somebody wrote down to chase, and an
      estimate that went out and went quiet. The second kind is worked out
      live, so it is never stale. */
-  function chaseScreen() {
+  /* ---------- waiting on an answer ----------
+     This list had grown to a hundred and twenty five rows and nobody could
+     work it. Now it comes in order of how late it is, says how long each one
+     has been sitting, can be searched, and the dead wood at the bottom can be
+     cleared in one go - after he says yes to it, one by one, so nothing
+     disappears quietly. */
+
+  var CHASE = { rows: null, q: '' };
+
+  function daysSince(d) {
+    if (!d) return null;
+    var p = String(d).slice(0, 10).split('-');
+    var t = Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return Math.round((Date.now() - t) / 86400000);
+  }
+
+  function chaseRow(r) {
+    var id = r.id, isDoc = r.kind === 'estimate';
+    var age = daysSince(r.due);
+    var aged = age === null ? '' : (age > 0 ? age + ' days late' : (age === 0 ? 'due today' : 'in ' + (-age) + ' days'));
+    var first = firstName(r.customer);
+    var what = r.address ? ' for ' + r.address : '';
+    var note = 'Hi ' + first + ', AIO Pro Chimney here. Just following up on the estimate' + what +
+               '. Happy to answer anything before you decide.';
+    return '<div class="card chase' + (r.overdue ? ' late' : '') + '">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t ellipsis">' + esc(r.customer || 'No name') + '</div>' +
+        (r.address ? '<div class="s ellipsis">' + esc(r.address) + '</div>' : '') +
+        '<div class="tl-meta">' + esc(r.what || '') +
+          (Number(r.amount) ? ' · ' + estMoney(r.amount) : '') +
+          (isOffice() && r.who ? ' · ' + esc(r.who) : '') + '</div>' +
+        (r.why ? '<div class="why">' + esc(r.why) + '</div>' : '') +
+      '</div>' +
+      '<div class="estright">' + (aged
+        ? '<span class="pill ' + (r.overdue ? 'warn' : 'quiet') + '">' + esc(aged) + '</span>'
+        : '') + '</div></div>' +
+      '<div class="tl-act">' +
+        (r.phone ? '<a class="lnk" href="tel:' + esc(tel(r.phone)) + '">Call</a>' : '') +
+        (r.phone ? '<a class="lnk" href="sms:' + esc(tel(r.phone)) + '?&body=' + encodeURIComponent(note) + '">Text</a>' : '') +
+        (isDoc && r.share_id ? '<a class="lnk" target="_blank" rel="noopener" href="sign.html?d=' + esc(r.share_id) + '">The estimate</a>' : '') +
+        '<button class="lnk" data-act="chase-won" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Got it</button>' +
+        '<button class="lnk danger" data-act="chase-lost" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Dead</button>' +
+      '</div></div>';
+  }
+
+  function chaseDraw() {
+    var rows = CHASE.rows || [];
+    var q = CHASE.q.trim().toLowerCase();
+    if (q) {
+      rows = rows.filter(function (r) {
+        return ((r.customer || '') + ' ' + (r.address || '') + ' ' + (r.what || '')).toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    rows = rows.slice().sort(function (a, b) {
+      return (daysSince(b.due) || -9999) - (daysSince(a.due) || -9999);
+    });
+
+    var cold = rows.filter(function (r) { return (daysSince(r.due) || 0) > 90; });
+    var late = rows.filter(function (r) { var d = daysSince(r.due) || 0; return d > 0 && d <= 90; });
+    var soon = rows.filter(function (r) { return (daysSince(r.due) || 0) <= 0; });
+
+    var html = '<div class="card"><label class="f" style="margin:0">' +
+      '<span>Find a name or an address</span>' +
+      '<input id="ch_q" type="search" value="' + esc(CHASE.q) + '" placeholder="Start typing"></label></div>';
+
+    function block(title, list) {
+      if (!list.length) return '';
+      var h = '<div class="hd">' + title + ' (' + list.length + ')</div>';
+      list.forEach(function (r) { h += chaseRow(r); });
+      return h;
+    }
+
+    if (!rows.length) {
+      html += '<div class="empty">' + (q ? 'Nothing by that.' : 'Nothing is waiting. Rare and good.') + '</div>';
+    } else {
+      html += block('Chase these', late);
+      html += block('Not due yet', soon);
+      if (cold.length) {
+        html += '<div class="hd">Gone cold &mdash; over 90 days (' + cold.length + ')</div>' +
+          '<div class="card"><div class="s">These have been sitting for more than three months. ' +
+          'Clearing them marks each one dead; nothing is deleted and they stay on the customer.</div>' +
+          '<div style="height:10px"></div>' +
+          '<button class="btn ghost" data-act="chase-cold">Clear all ' + cold.length + '</button></div>';
+        cold.forEach(function (r) { html += chaseRow(r); });
+      }
+    }
+    show(html);
+    var f = document.getElementById('ch_q');
+    if (f && CHASE.q) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+  }
+
+  function chaseScreen(keep) {
     titleEl.textContent = 'Waiting on an answer';
+    if (!keep) CHASE.q = '';
     loading('what is open');
     API.chases().then(function (rows) {
-      rows = rows || [];
-      var late = rows.filter(function (r) { return r.overdue; });
-      var html = '';
-      if (!rows.length) {
-        html = '<div class="empty">Nothing is waiting. Rare and good.</div>';
-      } else {
-        html += '<div class="hd">' + rows.length + ' open' +
-          (late.length ? ' &middot; ' + late.length + ' past due' : '') + '</div>';
-        rows.forEach(function (r) {
-          var id = r.id, isDoc = r.kind === 'estimate';
-          html += '<div class="card chase' + (r.overdue ? ' late' : '') + '">' +
-            '<div class="row"><div class="grow">' +
-              '<div class="t ellipsis">' + esc(r.customer || 'No name') + '</div>' +
-              (r.address ? '<div class="s ellipsis">' + esc(r.address) + '</div>' : '') +
-              '<div class="tl-meta">' + esc(r.what || '') +
-                (Number(r.amount) ? ' \u00b7 ' + estMoney(r.amount) : '') +
-                (isOffice() && r.who ? ' \u00b7 ' + esc(r.who) : '') + '</div>' +
-              (r.why ? '<div class="why">' + esc(r.why) + '</div>' : '') +
-              (r.next ? '<div class="why">Next: ' + esc(r.next) + '</div>' : '') +
-            '</div>' +
-            '<div class="estright">' + (r.due
-              ? '<span class="pill ' + (r.overdue ? 'warn' : 'quiet') + '">' + esc(String(r.due).slice(5)) + '</span>'
-              : '') + '</div></div>' +
-            '<div class="tl-act">' +
-              (r.phone ? '<a class="lnk" href="tel:' + esc(tel(r.phone)) + '">Call</a>' : '') +
-              (r.phone ? '<a class="lnk" href="sms:' + esc(tel(r.phone)) + '">Text</a>' : '') +
-              (isDoc && r.share_id ? '<a class="lnk" target="_blank" rel="noopener" href="sign.html?d=' + esc(r.share_id) + '">The estimate</a>' : '') +
-              '<button class="lnk" data-act="chase-won" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Got it</button>' +
-              '<button class="lnk danger" data-act="chase-lost" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Dead</button>' +
-            '</div></div>';
-        });
-      }
-      show(html);
+      CHASE.rows = rows || [];
+      chaseDraw();
     }).catch(gate);
+  }
+
+  /* Clearing the cold ones. One at a time, so a failure in the middle leaves
+     the rest as they were and he can see how far it got. */
+  function chaseCold() {
+    var cold = (CHASE.rows || []).filter(function (r) { return (daysSince(r.due) || 0) > 90; });
+    if (!cold.length) return;
+    if (!confirm('Mark ' + cold.length + ' estimates older than 90 days as dead? They stay on the customer, they just stop asking you.')) return;
+    var btn = document.querySelector('[data-act="chase-cold"]');
+    var done = 0;
+    function step() {
+      if (!cold.length) { chaseScreen(true); return; }
+      var r = cold.shift();
+      if (btn) btn.textContent = 'Clearing… ' + (++done);
+      var p = r.kind === 'estimate' ? API.docState(r.id, 'lost') : API.chaseState(r.id, 'lost');
+      p.then(step).catch(function () { step(); });
+    }
+    step();
   }
 
   function chaseSet(act, id, isDoc) {
     var p = isDoc
       ? API.docState(id, act === 'chase-won' ? 'signed-elsewhere' : 'lost')
       : API.chaseState(id, act === 'chase-won' ? 'won' : 'lost');
-    return p.then(function () { chaseScreen(); });
+    return p.then(function () { chaseScreen(true); });
   }
 
   /* ---------- the crew ----------
@@ -1336,6 +1415,12 @@
   }
 
   document.addEventListener('input', function (ev) {
+    if (ev.target && ev.target.id === 'ch_q') {
+      CHASE.q = ev.target.value;
+      clearTimeout(window.__ct);
+      window.__ct = setTimeout(chaseDraw, 180);
+      return;
+    }
     if (ev.target && ev.target.id === 'g_q') {
       clearTimeout(window.__gt);
       var v = ev.target.value;
@@ -1399,6 +1484,7 @@
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
+    else if (a === 'chase-cold') chaseCold();
     else if (a === 'say') { sayClose(); saySheet(act.getAttribute('data-job')); }
     else if (a === 'say-close') sayClose();
     else if (a === 'sq-pay') sqPay();
