@@ -1126,7 +1126,12 @@
         '<label class="f" style="margin:0"><span>Phone</span><input id="e_phone" type="tel" inputmode="tel" value="' + esc(c.phone || '') + '"></label>' +
         '<label class="f" style="margin:0"><span>Email</span><input id="e_email" type="email" inputmode="email" value="' + esc(c.email || '') + '"></label>' +
       '</div>' +
-      '<label class="f"><span>What we found</span><textarea id="e_found" rows="4" placeholder="Plain words. What is wrong, why it happened, what happens if it waits.">' + esc(estDraft.found || '') + '</textarea></label>' +
+      '<label class="f"><span>What we found</span><textarea id="e_found" rows="5" ' +
+        'placeholder="Write it however it comes out. Short notes are fine \u2014 ' +
+        'the button under here turns it into the paragraph he reads.">' +
+        esc(estDraft.found || '') + '</textarea></label>' +
+      '<button class="btn quiet ai" data-act="ai-found">Write it properly with AI</button>' +
+      '<div class="ainote" id="e_found_msg"></div>' +
       '</div>';
 
     estDraft.options.forEach(function (o, i) {
@@ -1292,8 +1297,10 @@
       h += '</div>';
     }
 
-    h += '<button class="btn" data-act="pick-blank">Write a new one' +
-         (CAT.q ? ': &ldquo;' + esc(CAT.q) + '&rdquo;' : '') + '</button>';
+    h += '<div class="btns2 pickfoot">' +
+         '<button class="btn" data-act="pick-ai">Write one with AI</button>' +
+         '<button class="btn quiet" data-act="pick-blank">Write a new one' +
+         (CAT.q ? ': &ldquo;' + esc(CAT.q) + '&rdquo;' : '') + '</button></div>';
     h += '</div></div>';
 
     var wrap = document.createElement('div');
@@ -1324,6 +1331,138 @@
     o.items.push(it);
     pickClose();
     estimateForm(estDraft);
+  }
+
+
+  /* ---------- the writing help ---------- */
+
+  /* What he scribbled becomes the paragraph the customer reads. His own
+     words stay on screen until the better version comes back, so a failed
+     call never costs him what he wrote. */
+  function aiFoundGo() {
+    var box = document.getElementById('e_found');
+    var msg = document.getElementById('e_found_msg');
+    var btn = document.querySelector('[data-act="ai-found"]');
+    if (!box) return;
+    var raw = (box.value || '').trim();
+    if (raw.length < 8) {
+      if (msg) msg.textContent = 'Write a few words about what you found first.';
+      return;
+    }
+    var work = [];
+    (estDraft.options || []).forEach(function (o) {
+      (o.items || []).forEach(function (it) { if (it.name) work.push(it.name); });
+    });
+    if (btn) { btn.disabled = true; btn.textContent = 'Writing\u2026'; }
+    if (msg) msg.textContent = '';
+    API.ai('found', raw, { work: work.join(', ') }).then(function (r) {
+      if (!r || !r.text) throw new Error('nothing came back');
+      estDraft = estNormalise(estRead());
+      estDraft.found = r.text;
+      AI_UNDO = raw;
+      estimateForm(estDraft);
+      var m2 = document.getElementById('e_found_msg');
+      if (m2) {
+        m2.innerHTML = 'Rewritten. <button class="lnk" data-act="ai-found-undo">' +
+          'Put my words back</button>';
+      }
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Write it properly with AI'; }
+      var m3 = document.getElementById('e_found_msg');
+      if (m3) m3.textContent = aiWhy(e);
+    });
+  }
+  var AI_UNDO = '';
+
+  function aiWhy(e) {
+    var m = (e && e.message) || '';
+    if (/ANTHROPIC_KEY/i.test(m)) return 'The AI is not switched on yet \u2014 call Refael.';
+    if (/bad key/i.test(m)) return 'This phone is not signed in. Close and open the app.';
+    if (/404|Failed to fetch|NetworkError/i.test(m)) return 'No answer from the server. Try again.';
+    return m || 'That did not work. Try again.';
+  }
+
+  /* An item written from scratch: he says what he needs, the app writes the
+     line and its steps, he puts the price on it. It then joins the price
+     list, so he only ever writes it once. */
+  var AIIT = { text: '', busy: false, err: '', out: null };
+
+  function aiItemSheet() {
+    pickClose();
+    AIIT = { text: CAT.q || '', busy: false, err: '', out: null };
+    drawAiItem();
+  }
+
+  function drawAiItem() {
+    var old = document.getElementById('aiitem');
+    if (old) old.parentNode.removeChild(old);
+    var o = AIIT.out;
+    var h = '<div class="sheet" id="aiitem"><div class="sheet-in">' +
+      '<div class="sheet-top"><b>Write an item with AI</b>' +
+        '<button class="lnk" data-act="ai-item-close">Close</button></div>' +
+      '<div class="aiscroll">' +
+      '<label class="f"><span>What do you need to do?</span>' +
+        '<textarea id="ai_in" rows="3" placeholder="Replace the cap, it does not fit the round liner">' +
+        esc(AIIT.text || '') + '</textarea></label>' +
+      '<button class="btn quiet ai" data-act="ai-item-go"' + (AIIT.busy ? ' disabled' : '') + '>' +
+        (AIIT.busy ? 'Writing\u2026' : 'Generate the item') + '</button>' +
+      (AIIT.err ? '<div class="ainote bad">' + esc(AIIT.err) + '</div>' : '');
+
+    if (o) {
+      h += '<div class="card">' +
+        '<label class="f"><span>Item</span><input id="ai_name" type="text" value="' +
+          esc(o.name || '') + '"></label>' +
+        '<label class="f"><span>What it covers</span><textarea id="ai_desc" rows="6">' +
+          esc(o.desc || '') + '</textarea></label>' +
+        '<label class="f"><span>Price ($)</span><input id="ai_price" type="number" ' +
+          'inputmode="decimal" step="0.01" value=""></label>' +
+        '</div>';
+    }
+    h += '</div>';
+    if (o) h += '<button class="btn primary" data-act="ai-item-add">Add it to the estimate</button>';
+    h += '</div></div>';
+    var wrap = document.createElement('div');
+    wrap.innerHTML = h;
+    document.body.appendChild(wrap.firstChild);
+    var box = document.getElementById('ai_in');
+    if (box && !o) box.focus();
+  }
+
+  function aiItemRead() {
+    var t = document.getElementById('ai_in');
+    if (t) AIIT.text = t.value;
+    if (AIIT.out) {
+      var n = document.getElementById('ai_name'), d = document.getElementById('ai_desc');
+      if (n) AIIT.out.name = n.value;
+      if (d) AIIT.out.desc = d.value;
+    }
+  }
+
+  function aiItemGo() {
+    aiItemRead();
+    var raw = (AIIT.text || '').trim();
+    if (raw.length < 4) { AIIT.err = 'Say what you need to do first.'; drawAiItem(); return; }
+    AIIT.busy = true; AIIT.err = ''; drawAiItem();
+    var known = (CAT.rows || []).slice(0, 25).map(function (r) { return r.name; }).join('; ');
+    API.ai('item', raw, { known: known }).then(function (r) {
+      AIIT.busy = false;
+      AIIT.out = { name: r.name || '', desc: r.desc || '', summary: r.summary || '' };
+      drawAiItem();
+    }).catch(function (e) {
+      AIIT.busy = false; AIIT.err = aiWhy(e); drawAiItem();
+    });
+  }
+
+  function aiItemAdd() {
+    aiItemRead();
+    var o = AIIT.out;
+    if (!o || !o.name) return;
+    var pe = document.getElementById('ai_price');
+    var price = pe ? pe.value : '';
+    var el = document.getElementById('aiitem');
+    if (el) el.parentNode.removeChild(el);
+    CAT.rows = null;
+    pickAdd({ name: o.name, desc: o.desc || '', qty: 1, price: price, opt: false });
   }
 
   /* ---------- where a job stands, set from inside the estimate ---------- */
@@ -2336,6 +2475,19 @@
     else if (a === 'it-pick') { pickSheet(Number(act.getAttribute('data-o')) || 0, 'est'); }
     else if (a === 'iv-pick') { pickSheet(0, 'inv'); }
     else if (a === 'pick-close') { pickClose(); }
+    else if (a === 'pick-ai') { aiItemSheet(); }
+    else if (a === 'ai-item-close') {
+      var ai0 = document.getElementById('aiitem');
+      if (ai0) ai0.parentNode.removeChild(ai0);
+    }
+    else if (a === 'ai-item-go') { aiItemGo(); }
+    else if (a === 'ai-item-add') { aiItemAdd(); }
+    else if (a === 'ai-found') { aiFoundGo(); }
+    else if (a === 'ai-found-undo') {
+      estDraft = estNormalise(estRead());
+      estDraft.found = AI_UNDO || estDraft.found;
+      estimateForm(estDraft);
+    }
     else if (a === 'pick-one') {
       var pr = (CAT.shown || [])[Number(act.getAttribute('data-i'))];
       if (pr) pickAdd({ name: pr.name, desc: pr.descr || '', qty: 1, price: pr.price, opt: false });

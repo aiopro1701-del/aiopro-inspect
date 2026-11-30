@@ -130,6 +130,22 @@
     catalog: function (q) {
       return rpc('catalog', { p_key: deviceKey(), p_q: q || null, p_limit: 300 });
     },
+    /* The writing help. The key lives on the server, never in his phone. */
+    ai: function (task, text, extra) {
+      var body = { key: deviceKey(), task: task, text: text || '' };
+      Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
+      return fetch(cfg.url + '/functions/v1/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: cfg.key,
+                   Authorization: 'Bearer ' + cfg.key },
+        body: JSON.stringify(body)
+      }).then(function (r) {
+        return r.json().then(function (d) {
+          if (!r.ok || (d && d.error)) throw new Error((d && d.error) || ('server said ' + r.status));
+          return d;
+        });
+      });
+    },
     catalogPut: function (name, descr, price) {
       return rpc('catalog_put', { p_key: deviceKey(), p_name: name,
                                   p_descr: descr || '', p_price: Number(price) || 0 });

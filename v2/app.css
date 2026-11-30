@@ -443,3 +443,16 @@ button.lnk{background:none;border:0;cursor:pointer}
 .sheet-in .say-list .pickrow{margin:0 0 8px;padding:12px 14px}
 .sheet-in .empty{flex:0 0 auto;padding:26px 10px;text-align:center;color:var(--muted)}
 .sheet-in > .btn{flex:0 0 auto;margin:0}
+
+/* The writing help. Marked so it never reads as the main action on a screen —
+   he is still the one who decides what the estimate says. */
+.btn.ai{border-style:dashed}
+.ainote{font-size:13.5px;color:var(--muted);margin:8px 2px 0;min-height:1px}
+.ainote.bad{color:var(--red,#b4342b)}
+.ainote .lnk{font-size:13.5px}
+.pickfoot{flex:0 0 auto;margin:0}
+.pickfoot .btn{margin:0}
+.aiscroll{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  margin-bottom:12px}
+.aiscroll .f textarea,.aiscroll .f input{width:100%}
+#aiitem .btn.primary{flex:0 0 auto;margin:0}
