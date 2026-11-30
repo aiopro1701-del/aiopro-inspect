@@ -127,6 +127,13 @@
       if (asPerson()) return viewAs('docs');
       return rpc('work', { p_key: deviceKey(), p_q: q || null, p_limit: 600 });
     },
+    catalog: function (q) {
+      return rpc('catalog', { p_key: deviceKey(), p_q: q || null, p_limit: 300 });
+    },
+    catalogPut: function (name, descr, price) {
+      return rpc('catalog_put', { p_key: deviceKey(), p_name: name,
+                                  p_descr: descr || '', p_price: Number(price) || 0 });
+    },
     doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
     saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },
     docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },

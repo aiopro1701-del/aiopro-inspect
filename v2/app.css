@@ -383,3 +383,25 @@ button.lnk{background:none;border:0;cursor:pointer}
   border:0;background:rgba(0,0,0,.62);color:#fff;font-size:17px;line-height:1;cursor:pointer}
 .btn.na{margin:-8px 0 16px}
 .btn.na.on{border-color:var(--line);color:var(--muted);text-decoration:line-through}
+
+/* the back arrow, and the price-list picker */
+.backbtn{margin-left:auto;width:38px;height:38px;border-radius:50%;border:1px solid var(--line);
+  background:var(--card);color:var(--ink);font-size:19px;line-height:1;cursor:pointer;flex:0 0 auto}
+.backbtn[hidden]{display:none}
+
+.iline{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+.iline .row{gap:8px;align-items:center}
+.iline input[type=text]{flex:1;margin:0}
+.iline textarea{width:100%;margin:8px 0 0;min-height:52px}
+.ilx{width:32px;height:32px;flex:0 0 auto;border-radius:50%;border:1px solid var(--line);
+  background:transparent;color:var(--muted);font-size:18px;line-height:1;cursor:pointer}
+.il_bot{display:flex;gap:10px;align-items:flex-end;margin-top:8px}
+.il_bot.one{margin-top:12px}
+.il_bot label{flex:1;display:block;font-size:12px;color:var(--muted)}
+.il_bot label span{display:block;margin-bottom:4px}
+.il_bot input[type=number]{width:100%;margin:0}
+.il_opt{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding-bottom:10px}
+.il_opt input{width:18px;height:18px;margin:0}
+.optname{width:100%;font-weight:700;margin:0}
+.empty.small{padding:14px;font-size:13px}
+.pickrow{display:block;width:100%;text-align:left}

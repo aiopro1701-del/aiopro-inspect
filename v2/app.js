@@ -374,7 +374,10 @@
         (INV.items.length > 1 ? '<button class="lnk danger" data-act="iv-del" data-i="' + i + '">Remove</button>' : '') +
         '</div>';
     });
-    h += '<button class="btn quiet" data-act="iv-add">Add another line</button>';
+    h += '<div class="btns2">' +
+      '<button class="btn" data-act="iv-pick">Pick from your price list</button>' +
+      '<button class="btn quiet" data-act="iv-add">Write a line</button>' +
+      '</div>';
     h += '<div class="esttotal"><span>Total</span><b id="iv_total">' + money(invTotal()) + '</b></div>';
 
     if (INV.paid) {
@@ -908,7 +911,7 @@
      estimates, inspections and reports, each with its date and the file
      itself one tap away. */
 
-  var WORK = { rows: null, q: '', filter: 'all' };
+  var WORK = { rows: null, q: '', filter: 'estimate' };
 
   var WORK_KINDS = [
     { key: 'invoice',    label: 'Invoices',               match: ['invoice'] },
@@ -963,34 +966,41 @@
       return { g: g, list: rows.filter(function (d) { return g.match.indexOf(d.kind) >= 0; }) };
     });
 
-    var html = '<div class="searchrow">' +
-      '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(WORK.q || '') + '"></div>' +
-      '<button class="btn primary big" data-act="newwork">New work</button>';
-
-    html += '<div class="chips">' +
-      '<button class="chip' + (WORK.filter === 'all' ? ' on' : '') + '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>';
+    /* One kind on the screen at a time. An estimate is not an invoice and he
+       does not want them stacked into one column. */
+    var html = '<div class="chips">';
     groups.forEach(function (x) {
-      html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') + '" data-act="wk-filter" data-k="' + x.g.key + '">' +
+      html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') +
+        '" data-act="wk-filter" data-k="' + x.g.key + '">' +
         x.g.label + ' ' + x.list.length + '</button>';
     });
     html += '</div>';
 
-    var any = 0;
-    groups.forEach(function (x) {
-      if (WORK.filter !== 'all' && WORK.filter !== x.g.key) return;
-      if (!x.list.length) return;
-      any += x.list.length;
-      html += '<div class="hd">' + x.g.label + ' · ' + x.list.length + '</div>';
-      x.list.forEach(function (d) { html += workRow(d); });
-    });
+    html += '<div class="searchrow">' +
+      '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(WORK.q || '') + '"></div>' +
+      '<button class="btn primary big" data-act="newwork">New work</button>';
 
-    if (!any) html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
+    var here = null;
+    groups.forEach(function (x) { if (x.g.key === WORK.filter) here = x; });
+    if (!here) here = groups[0];
+
+    if (!here.list.length) {
+      html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
+    } else {
+      here.list.forEach(function (d) { html += workRow(d); });
+    }
     show(html);
+  }
+
+  function workTitle() {
+    var g = null;
+    WORK_KINDS.forEach(function (k) { if (k.key === WORK.filter) g = k; });
+    return 'My Work \u00b7 ' + (g ? g.label : 'All');
   }
 
   function estimatesScreen(q) {
     mark('tab');
-    titleEl.textContent = 'My Work';
+    titleEl.textContent = workTitle();
     if (typeof q === 'string') WORK.q = q;
     if (WORK.rows) { workDraw(); return; }
     loading('your work');
@@ -1004,16 +1014,67 @@
      tap away and back */
   var estDraft = null;
 
+  function optBlank(n) { return { name: 'Option ' + n, items: [], disc: '' }; }
+
   function estBlank() {
     return { id: '', customer: { name: '', address: '', phone: '', email: '' },
-             found: '', options: [{ title: '', detail: '', price: '' }] };
+             found: '', tax: '', options: [optBlank(1)] };
+  }
+
+  /* An estimate written in the old builder, or in the first version of this
+     one, is pulled into the shape the app uses now: an option is a heading
+     with priced lines under it. */
+  function estNormalise(d) {
+    d = d || estBlank();
+    d.options = (d.options || []).map(function (o, i) {
+      if (o && o.items) {
+        return { name: o.name || o.title || ('Option ' + (i + 1)),
+                 items: o.items, disc: o.disc || '' };
+      }
+      var one = { name: o.title || '', desc: o.detail || '', qty: 1,
+                  price: o.price === 0 || o.price ? o.price : '', opt: false };
+      return { name: o.title || ('Option ' + (i + 1)),
+               items: (one.name || one.price) ? [one] : [], disc: '' };
+    });
+    if (!d.options.length) d.options = [optBlank(1)];
+    return d;
+  }
+
+  function estTotalOf(d) {
+    var tax = lnum((d || {}).tax);
+    return (((d || {}).options) || []).reduce(function (s, o) {
+      return s + legacyOptTotal(o, tax);
+    }, 0);
+  }
+
+  function itemRow(oi, ii, it) {
+    return '<div class="iline" data-o="' + oi + '" data-i="' + ii + '">' +
+      '<div class="row">' +
+        '<input class="il_name" data-o="' + oi + '" data-i="' + ii + '" type="text" ' +
+          'placeholder="What it is" value="' + esc(it.name || '') + '">' +
+        '<button class="ilx" data-act="it-del" data-o="' + oi + '" data-i="' + ii + '">&times;</button>' +
+      '</div>' +
+      '<textarea class="il_desc" data-o="' + oi + '" data-i="' + ii + '" rows="2" ' +
+        'placeholder="What it covers">' + esc(it.desc || '') + '</textarea>' +
+      '<div class="il_bot">' +
+        '<label><span>Qty</span><input class="il_qty" data-o="' + oi + '" data-i="' + ii + '" ' +
+          'type="number" inputmode="decimal" step="1" value="' + esc(it.qty == null ? 1 : it.qty) + '"></label>' +
+        '<label><span>Price</span><input class="il_price" data-o="' + oi + '" data-i="' + ii + '" ' +
+          'type="number" inputmode="decimal" step="0.01" value="' +
+          esc(it.price === 0 || it.price ? it.price : '') + '"></label>' +
+        '<label class="il_opt"><input class="il_optional" data-o="' + oi + '" data-i="' + ii + '" ' +
+          'type="checkbox"' + (it.opt ? ' checked' : '') + '><span>Optional</span></label>' +
+      '</div>' +
+    '</div>';
   }
 
   function estimateForm(d) {
-    estDraft = d || estDraft || estBlank();
+    estDraft = estNormalise(d || estDraft || estBlank());
     mark('estform');
     titleEl.textContent = estDraft.id ? 'Estimate' : 'New estimate';
     var c = estDraft.customer || {};
+    var tax = lnum(estDraft.tax);
+
     var h = '<div class="card">' +
       '<label class="f"><span>Customer</span><input id="e_name" type="text" value="' + esc(c.name || '') + '"></label>' +
       '<label class="f"><span>Address</span><input id="e_addr" type="text" value="' + esc(c.address || '') + '"></label>' +
@@ -1024,21 +1085,37 @@
       '<label class="f"><span>What we found</span><textarea id="e_found" rows="4" placeholder="Plain words. What is wrong, why it happened, what happens if it waits.">' + esc(estDraft.found || '') + '</textarea></label>' +
       '</div>';
 
-    h += '<div class="hd">What he can choose from</div>';
-    (estDraft.options || []).forEach(function (o, i) {
+    estDraft.options.forEach(function (o, i) {
       h += '<div class="card opt-edit">' +
-        '<div class="row"><div class="grow"><div class="optno">Option ' + (i + 1) + '</div></div>' +
-          ((estDraft.options.length > 1)
+        '<div class="row"><div class="grow">' +
+          '<input class="e_o_name optname" data-o="' + i + '" type="text" value="' +
+            esc(o.name || ('Option ' + (i + 1))) + '"></div>' +
+          (estDraft.options.length > 1
             ? '<button class="lnk danger" data-act="est-del-opt" data-i="' + i + '">Remove</button>' : '') +
-        '</div>' +
-        '<label class="f"><span>What it is</span><input class="e_o_title" data-i="' + i + '" type="text" value="' + esc(o.title || '') + '"></label>' +
-        '<label class="f"><span>What it covers</span><textarea class="e_o_detail" data-i="' + i + '" rows="3">' + esc(o.detail || '') + '</textarea></label>' +
-        '<label class="f"><span>Price</span><input class="e_o_price" data-i="' + i + '" type="number" inputmode="decimal" step="0.01" value="' + esc(o.price === 0 || o.price ? o.price : '') + '"></label>' +
         '</div>';
-    });
-    h += '<button class="btn quiet" data-act="est-add-opt">Add another option</button>';
 
-    h += '<div class="esttotal"><span>If he takes everything</span><b id="e_total">' + estMoney(estTotalOf(estDraft)) + '</b></div>';
+      if (!(o.items || []).length) {
+        h += '<div class="empty small">Nothing on this option yet.</div>';
+      } else {
+        (o.items || []).forEach(function (it, j) { h += itemRow(i, j, it); });
+      }
+
+      h += '<button class="btn quiet" data-act="it-pick" data-o="' + i + '">Add an item</button>';
+      h += '<div class="il_bot one"><label><span>Discount ($)</span>' +
+           '<input class="e_o_disc" data-o="' + i + '" type="number" inputmode="decimal" step="0.01" value="' +
+           esc(o.disc || '') + '"></label></div>';
+      h += '<div class="esttotal"><span>Option total</span><b>' +
+           estMoney(legacyOptTotal(o, tax)) + '</b></div>';
+      h += '</div>';
+    });
+
+    h += '<button class="btn quiet" data-act="est-add-opt">Add another option</button>';
+    h += '<div class="esttotal"><span>' +
+      (estDraft.options.length > 1 ? 'If he takes everything' : 'Total') +
+      '</span><b id="e_total">' + estMoney(estTotalOf(estDraft)) + '</b></div>';
+
+    if (estDraft.id) h += docStatusRow(estDraft);
+
     h += '<div class="actions">' +
       '<button class="btn primary" data-act="est-save">Save</button>' +
       (estDraft.id ? '<button class="btn" data-act="est-send">Send it to him to sign</button>' : '') +
@@ -1047,22 +1124,32 @@
     show(h);
   }
 
-  function estTotalOf(d) {
-    return (d.options || []).reduce(function (s, o) { return s + (Number(o.price) || 0); }, 0);
-  }
-
   function estRead() {
     function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
-    var opts = [];
-    [].forEach.call(document.querySelectorAll('.e_o_title'), function (el, i) {
-      var det = document.querySelectorAll('.e_o_detail')[i];
-      var pr = document.querySelectorAll('.e_o_price')[i];
-      opts.push({ title: el.value, detail: det ? det.value : '', price: pr ? pr.value : '' });
+    var opts = (estDraft.options || []).map(function (o, i) {
+      var nameEl = document.querySelector('.e_o_name[data-o="' + i + '"]');
+      var discEl = document.querySelector('.e_o_disc[data-o="' + i + '"]');
+      var items = (o.items || []).map(function (it, j) {
+        function f(cls) {
+          var e = document.querySelector('.' + cls + '[data-o="' + i + '"][data-i="' + j + '"]');
+          return e ? (e.type === 'checkbox' ? e.checked : e.value) : null;
+        }
+        var n = f('il_name'), ds = f('il_desc'), q = f('il_qty'), p = f('il_price'), op = f('il_optional');
+        return { name: n == null ? (it.name || '') : n,
+                 desc: ds == null ? (it.desc || '') : ds,
+                 qty:  q == null ? (it.qty == null ? 1 : it.qty) : q,
+                 price: p == null ? (it.price || '') : p,
+                 opt:  op == null ? !!it.opt : !!op };
+      });
+      return { name: nameEl ? nameEl.value : (o.name || ('Option ' + (i + 1))),
+               items: items,
+               disc: discEl ? discEl.value : (o.disc || '') };
     });
     return {
       id: estDraft && estDraft.id ? estDraft.id : '',
       customer: { name: v('e_name'), address: v('e_addr'), phone: v('e_phone'), email: v('e_email') },
       found: v('e_found'),
+      tax: estDraft.tax || '',
       options: opts
     };
   }
@@ -1070,22 +1157,128 @@
   function estSave(then) {
     var d = estRead();
     if (!d.customer.name && !d.customer.address) { alert('Put a name or an address on it.'); return; }
-    var priced = d.options.filter(function (o) { return o.title || Number(o.price); });
-    if (!priced.length) { alert('An estimate needs at least one option with a price.'); return; }
-    d.options = priced;
+    d.options = d.options.map(function (o) {
+      o.items = (o.items || []).filter(function (it) { return it.name || Number(it.price); });
+      return o;
+    }).filter(function (o) { return o.items.length; });
+    if (!d.options.length) { alert('An estimate needs at least one item with a price.'); return; }
+
     var btn = document.querySelector('[data-act="est-save"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+
+    /* Anything he wrote by hand joins the price list for next time. */
+    d.options.forEach(function (o) {
+      (o.items || []).forEach(function (it) {
+        if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
+      });
+    });
+    CAT.rows = null;
+
     API.saveDoc({ id: d.id, kind: 'estimate', title: d.customer.name,
-                  payload: { customer: d.customer, found: d.found, options: d.options } })
+                  payload: { customer: d.customer, found: d.found, tax: d.tax, options: d.options } })
       .then(function (r) {
         estDraft = { id: r.id, share_id: r.share_id, number: r.number,
-                     customer: d.customer, found: d.found, options: d.options };
+                     customer: d.customer, found: d.found, tax: d.tax, options: d.options };
+        WORK.rows = null;
         if (then) then(estDraft); else estimateForm(estDraft);
       })
       .catch(function (e) {
         if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
         alert(e.message);
       });
+  }
+
+  /* ---------- the price list he has built up ---------- */
+  var CAT = { rows: null, q: '', forOpt: 0 };
+
+  function pickSheet(oi, mode) {
+    CAT.mode = mode || 'est';
+    CAT.forOpt = oi;
+    CAT.q = '';
+    drawPick();
+    if (CAT.rows) return;
+    API.catalog().then(function (rows) { CAT.rows = rows || []; drawPick(); })
+                 .catch(function () { CAT.rows = []; drawPick(); });
+  }
+
+  function drawPick() {
+    var old = document.getElementById('picksheet');
+    if (old) old.parentNode.removeChild(old);
+    var rows = CAT.rows;
+    var n = String(CAT.q || '').trim().toLowerCase();
+    var list = !rows ? null : rows.filter(function (r) {
+      return !n || (r.name + ' ' + (r.descr || '')).toLowerCase().indexOf(n) >= 0;
+    }).slice(0, 60);
+
+    var h = '<div class="sheet" id="picksheet"><div class="sheet-in">' +
+      '<div class="sheet-top"><b>Add an item</b>' +
+        '<button class="lnk" data-act="pick-close">Close</button></div>' +
+      '<input id="pk_q" type="search" placeholder="Search your price list" value="' + esc(CAT.q || '') + '">';
+
+    if (!list) h += '<div class="empty">Loading your price list&hellip;</div>';
+    else if (!list.length) h += '<div class="empty">Nothing matches that.</div>';
+    else {
+      h += '<div class="say-list">';
+      list.forEach(function (r, i) {
+        h += '<button class="card tap pickrow" data-act="pick-one" data-i="' + i + '">' +
+          '<div class="row"><div class="grow">' +
+            '<div class="t ellipsis">' + esc(r.name) + '</div>' +
+            (r.descr ? '<div class="s ellipsis">' + esc(String(r.descr).split('\n')[0]) + '</div>' : '') +
+          '</div><div class="estright"><div class="estsum">' + estMoney(r.price) + '</div>' +
+          '<span class="pill quiet">' + (r.times || 1) + '&times;</span></div></div></button>';
+      });
+      h += '</div>';
+    }
+
+    h += '<button class="btn" data-act="pick-blank">Write a new one' +
+         (CAT.q ? ': &ldquo;' + esc(CAT.q) + '&rdquo;' : '') + '</button>';
+    h += '</div></div>';
+
+    var wrap = document.createElement('div');
+    wrap.innerHTML = h;
+    document.body.appendChild(wrap.firstChild);
+    CAT.shown = list;
+  }
+
+  function pickClose() {
+    var el = document.getElementById('picksheet');
+    if (el) el.parentNode.removeChild(el);
+  }
+
+  function pickAdd(it) {
+    if (CAT.mode === 'inv') {
+      invRead();
+      INV.items = (INV.items || []).filter(function (x) { return x.what || Number(x.price); });
+      INV.items.push({ what: it.name, price: it.price || '' });
+      if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
+      pickClose();
+      invScreen();
+      return;
+    }
+    estDraft = estNormalise(estRead());
+    var o = estDraft.options[CAT.forOpt];
+    if (!o) return;
+    o.items = o.items || [];
+    o.items.push(it);
+    pickClose();
+    estimateForm(estDraft);
+  }
+
+  /* ---------- where a job stands, set from inside the estimate ---------- */
+  var DOC_STATES = [
+    { k: 'booked', label: 'Booked' },
+    { k: 'closed', label: 'Job closed' },
+    { k: 'lost',   label: 'Dead' }
+  ];
+
+  function docStatusRow(d) {
+    var cur = d.status || '';
+    var h = '<div class="hd">Where it stands</div><div class="chips">';
+    DOC_STATES.forEach(function (s) {
+      h += '<button class="chip' + (cur === s.k ? ' on' : '') + '" data-act="doc-st" ' +
+           'data-id="' + esc(d.id) + '" data-st="' + s.k + '">' + s.label + '</button>';
+    });
+    return h + '</div>';
   }
 
   function estLink(d) {
@@ -1178,9 +1371,15 @@
   }
 
   function legacyOptTotal(o, tax) {
-    var sub = (o.items || []).reduce(function (a, it) {
-      return a + (it.opt ? 0 : lnum(it.qty) * lnum(it.price));
-    }, 0);
+    if (!o) return 0;
+    var sub;
+    if (o.items && o.items.length) {
+      sub = o.items.reduce(function (a, it) {
+        return a + (it.opt ? 0 : (lnum(it.qty) || 1) * lnum(it.price));
+      }, 0);
+    } else {
+      sub = lnum(o.price);          /* an option written before line items */
+    }
     var taxed = Math.max(0, sub - lnum(o.disc));
     return taxed + taxed * lnum(tax) / 100;
   }
@@ -1241,7 +1440,7 @@
     loading('it');
     API.doc(id).then(function (d) {
       if (d.kind === 'inspection' || d.kind === 'report') { reportView(d); return; }
-      if (isLegacyEst(d)) { estLegacy(d); return; }
+      state.openDoc = d;
       var pl = d.payload || {};
       estDraft = { id: d.id, share_id: d.share_id, number: d.number,
                    customer: pl.customer || {}, found: pl.found || '',
@@ -1852,9 +2051,28 @@
     if (ev.target && /^iv_(name|addr|phone|email)$/.test(ev.target.id || '')) {
       invRead(); keepSave(); return;
     }
-    if (ev.target && (/^e_/.test(ev.target.id || '') || /e_o_/.test(ev.target.className || ''))) {
-      try { estDraft = estRead(); } catch (e) {}
+    if (ev.target && /il_(qty|price)/.test(ev.target.className || '')) {
+      try {
+        estDraft = estNormalise(estRead());
+        var et = document.getElementById('e_total');
+        if (et) et.textContent = estMoney(estTotalOf(estDraft));
+      } catch (e) {}
       keepSave(); return;
+    }
+    if (ev.target && (/^e_/.test(ev.target.id || '') || /e_o_|il_/.test(ev.target.className || ''))) {
+      try { estDraft = estNormalise(estRead()); } catch (e) {}
+      keepSave(); return;
+    }
+    if (ev.target && ev.target.id === 'pk_q') {
+      CAT.q = ev.target.value;
+      clearTimeout(window.__pt);
+      var pv = ev.target.value;
+      window.__pt = setTimeout(function () {
+        drawPick();
+        var el = document.getElementById('pk_q');
+        if (el) { el.focus(); el.setSelectionRange(pv.length, pv.length); }
+      }, 180);
+      return;
     }
     if (ev.target && ev.target.id === 'e_q') {
       WORK.q = ev.target.value;
@@ -1897,6 +2115,8 @@
   });
 
   document.addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#back')) { keepCatch(); goBack(); return; }
+
     var tab = ev.target.closest && ev.target.closest('nav.tabs button');
     if (tab) { keepCatch(); state.tab = tab.getAttribute('data-tab'); mark('tab'); render(); return; }
 
@@ -2024,13 +2244,39 @@
     else if (a === 'msg-send') msgSend();
     else if (a === 'msg-back') { state.tab = 'inbox'; render(); }
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
-    else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); workDraw(); }
+    else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); titleEl.textContent = workTitle(); workDraw(); }
     else if (a === 'wk-reload') { WORK.rows = null; estimatesScreen(); }
     else if (a === 'est-new') { estDraft = estBlank(); estimateForm(estDraft); }
     else if (a === 'est-add-opt') {
-      estDraft = estRead();
-      estDraft.options.push({ title: '', detail: '', price: '' });
+      estDraft = estNormalise(estRead());
+      estDraft.options.push(optBlank(estDraft.options.length + 1));
       estimateForm(estDraft);
+    }
+    else if (a === 'it-pick') { pickSheet(Number(act.getAttribute('data-o')) || 0, 'est'); }
+    else if (a === 'iv-pick') { pickSheet(0, 'inv'); }
+    else if (a === 'pick-close') { pickClose(); }
+    else if (a === 'pick-one') {
+      var pr = (CAT.shown || [])[Number(act.getAttribute('data-i'))];
+      if (pr) pickAdd({ name: pr.name, desc: pr.descr || '', qty: 1, price: pr.price, opt: false });
+    }
+    else if (a === 'pick-blank') {
+      pickAdd({ name: CAT.q || '', desc: '', qty: 1, price: '', opt: false });
+    }
+    else if (a === 'it-del') {
+      estDraft = estNormalise(estRead());
+      var oo = estDraft.options[Number(act.getAttribute('data-o'))];
+      if (oo) oo.items.splice(Number(act.getAttribute('data-i')), 1);
+      estimateForm(estDraft);
+    }
+    else if (a === 'doc-st') {
+      var did = act.getAttribute('data-id'), dst = act.getAttribute('data-st');
+      act.disabled = true;
+      API.docState(did, dst).then(function () {
+        WORK.rows = null;
+        if (estDraft && estDraft.id === did) estDraft.status = dst;
+        if (state.openDoc && state.openDoc.id === did) state.openDoc.status = dst;
+        estOpen(did);
+      }).catch(function (e) { act.disabled = false; alert(e.message); });
     }
     else if (a === 'est-del-opt') {
       var di = Number(act.getAttribute('data-i'));
@@ -2104,8 +2350,46 @@
   var KEEP = 'aio2.where';
   var VIEW = { name: 'tab', arg: null };
   var keepOn = false;
+  var BACK = [], backing = false;
 
-  function mark(name, arg) { VIEW = { name: name, arg: arg == null ? null : arg }; }
+  function snap() {
+    return { tab: state.tab, view: VIEW, job: state.onJob || null,
+             inv: INV, est: estDraft, work: { q: WORK.q, filter: WORK.filter } };
+  }
+
+  /* Every screen says where it is. Anything he opened on top of something
+     else can be stepped out of again, from the arrow in the corner. */
+  function mark(name, arg) {
+    var next = { name: name, arg: arg == null ? null : arg };
+    if (!backing && VIEW && (VIEW.name !== next.name || VIEW.arg !== next.arg)) {
+      BACK.push(snap());
+      if (BACK.length > 30) BACK.shift();
+    }
+    VIEW = next;
+    paintBack();
+  }
+
+  function paintBack() {
+    var b = document.getElementById('back');
+    if (!b) return;
+    var on = BACK.length > 0;
+    b.hidden = !on;
+    if (whoEl) whoEl.style.display = on ? 'none' : '';
+  }
+
+  function goBack() {
+    var s = BACK.pop();
+    if (!s) { state.tab = 'today'; VIEW = { name: 'tab', arg: null }; paintBack(); render(); return; }
+    backing = true;
+    try {
+      if (!reopen(s)) {
+        state.tab = s.tab || 'today';
+        VIEW = s.view || { name: 'tab', arg: null };
+        render();
+      }
+    } finally { backing = false; }
+    paintBack();
+  }
 
   function keepSave() {
     if (!keepOn) return;
