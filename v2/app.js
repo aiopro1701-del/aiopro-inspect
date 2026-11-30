@@ -1440,6 +1440,54 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
   window.addEventListener('online', livePoll);
 
+
+  /* ---------- the live wire ----------
+     The office pushes a single word down a socket the moment anything
+     happens - a job booked, a closing filed, a message in. The app hears it
+     and checks the stamp straight away, so the screen moves within a second
+     instead of waiting for the next look. If the socket drops, the fifteen
+     second check above still carries it. */
+
+  function liveWire() {
+    var cfg = window.CONFIG, ws = null, hb = null, tries = 0;
+
+    function retry() { tries++; setTimeout(open, Math.min(30000, 2000 * tries)); }
+
+    function open() {
+      if (!window.WebSocket || !cfg || !cfg.url) return;
+      try {
+        ws = new WebSocket(cfg.url.replace(/^http/, 'ws') +
+          '/realtime/v1/websocket?apikey=' + encodeURIComponent(cfg.key) + '&vsn=1.0.0');
+      } catch (e) { return retry(); }
+
+      ws.onopen = function () {
+        tries = 0;
+        try {
+          ws.send(JSON.stringify({ topic: 'realtime:aio', event: 'phx_join',
+            payload: { config: { broadcast: { self: false }, private: false } }, ref: '1' }));
+        } catch (e) {}
+        hb = setInterval(function () {
+          try { ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(Date.now()) })); }
+          catch (e) {}
+        }, 25000);
+      };
+
+      ws.onmessage = function (m) {
+        var d = null;
+        try { d = JSON.parse(m.data); } catch (e) { return; }
+        if (!d || d.event !== 'broadcast') return;
+        livePoll();
+      };
+
+      ws.onclose = function () { clearInterval(hb); retry(); };
+      ws.onerror = function () { try { ws.close(); } catch (e) {} };
+    }
+
+    open();
+  }
+
+  liveWire();
+
   boot();
     }
   });
@@ -1532,6 +1580,54 @@
   setInterval(livePoll, 15 * 1000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
   window.addEventListener('online', livePoll);
+
+
+  /* ---------- the live wire ----------
+     The office pushes a single word down a socket the moment anything
+     happens - a job booked, a closing filed, a message in. The app hears it
+     and checks the stamp straight away, so the screen moves within a second
+     instead of waiting for the next look. If the socket drops, the fifteen
+     second check above still carries it. */
+
+  function liveWire() {
+    var cfg = window.CONFIG, ws = null, hb = null, tries = 0;
+
+    function retry() { tries++; setTimeout(open, Math.min(30000, 2000 * tries)); }
+
+    function open() {
+      if (!window.WebSocket || !cfg || !cfg.url) return;
+      try {
+        ws = new WebSocket(cfg.url.replace(/^http/, 'ws') +
+          '/realtime/v1/websocket?apikey=' + encodeURIComponent(cfg.key) + '&vsn=1.0.0');
+      } catch (e) { return retry(); }
+
+      ws.onopen = function () {
+        tries = 0;
+        try {
+          ws.send(JSON.stringify({ topic: 'realtime:aio', event: 'phx_join',
+            payload: { config: { broadcast: { self: false }, private: false } }, ref: '1' }));
+        } catch (e) {}
+        hb = setInterval(function () {
+          try { ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(Date.now()) })); }
+          catch (e) {}
+        }, 25000);
+      };
+
+      ws.onmessage = function (m) {
+        var d = null;
+        try { d = JSON.parse(m.data); } catch (e) { return; }
+        if (!d || d.event !== 'broadcast') return;
+        livePoll();
+      };
+
+      ws.onclose = function () { clearInterval(hb); retry(); };
+      ws.onerror = function () { try { ws.close(); } catch (e) {} };
+    }
+
+    open();
+  }
+
+  liveWire();
 
   boot();
 })();
