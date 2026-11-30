@@ -326,7 +326,7 @@
   function invBlank() {
     var c = jobCustomer();
     return { name: c.name, address: c.address, phone: c.phone, email: '',
-             items: [{ what: '', price: '' }], paid: 0, sent: false,
+             items: [{ what: '', desc: '', price: '' }], paid: 0, sent: false,
              method: '', rcptId: '', rcptShare: '',
              docId: '', number: '', share: '',
              job: (state.onJob || {}).id || null };
@@ -348,6 +348,9 @@
     });
     [].forEach.call(document.querySelectorAll('.iv_price'), function (e) {
       INV.items[Number(e.getAttribute('data-i'))].price = e.value;
+    });
+    [].forEach.call(document.querySelectorAll('.iv_desc'), function (e) {
+      INV.items[Number(e.getAttribute('data-i'))].desc = e.value;
     });
   }
 
@@ -372,6 +375,9 @@
         '<label class="f" style="margin:0"><span>Price</span>' +
           '<input class="iv_price" data-i="' + i + '" type="number" inputmode="decimal" step="0.01" value="' + esc(it.price === 0 || it.price ? it.price : '') + '"></label>' +
         '</div>' +
+        '<textarea class="iv_desc" data-i="' + i + '" rows="2" ' +
+          'placeholder="What it covers \u2014 one line each, they print as bullets.">' +
+          esc(it.desc || '') + '</textarea>' +
         (INV.items.length > 1 ? '<button class="lnk danger" data-act="iv-del" data-i="' + i + '">Remove</button>' : '') +
         '</div>';
     });
@@ -455,7 +461,7 @@
     var btn = document.querySelector('[data-act="iv-receipt"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing\u2026'; }
     var lines = (INV.items || []).filter(function (i) { return i.what || Number(i.price); })
-      .map(function (i) { return { title: i.what, detail: '', price: Number(i.price) || 0 }; });
+      .map(function (i) { return { title: i.what, detail: i.desc || '', price: Number(i.price) || 0 }; });
     API.saveDoc({
       id: INV.rcptId || '',
       kind: 'receipt',
@@ -1305,7 +1311,7 @@
     if (CAT.mode === 'inv') {
       invRead();
       INV.items = (INV.items || []).filter(function (x) { return x.what || Number(x.price); });
-      INV.items.push({ what: it.name, price: it.price || '' });
+      INV.items.push({ what: it.name, desc: it.desc || '', price: it.price || '' });
       if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
       pickClose();
       invScreen();
@@ -2096,7 +2102,7 @@
   }
 
   document.addEventListener('input', function (ev) {
-    if (ev.target && /iv_price|iv_what/.test(ev.target.className)) {
+    if (ev.target && /iv_price|iv_what|iv_desc/.test(ev.target.className)) {
       invRead();
       var tt = document.getElementById('iv_total');
       if (tt) tt.textContent = money(invTotal());
@@ -2230,7 +2236,7 @@
     }
     else if (a === 'newwork') newWork();
     else if (a === 'pay-new') invScreen(true);
-    else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', price: '' }); invScreen(); }
+    else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', desc: '', price: '' }); invScreen(); }
     else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
     else if (a === 'iv-charge') invCharge();
     else if (a === 'iv-issue') invIssue();

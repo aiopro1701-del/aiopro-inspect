@@ -72,6 +72,8 @@ tr.tot td{border-bottom:0;border-top:2px solid var(--ink);padding-top:14px;
   .noprint{display:none !important}
   .brand,.paid{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+.bul{margin:4px 0 0;padding-left:17px;color:#5f6b64;font-size:13px}
+.bul li{margin:2px 0}
 </style>
 </head>
 <body>
@@ -128,7 +130,8 @@ tr.tot td{border-bottom:0;border-top:2px solid var(--ink);padding-top:14px;
   function draw(doc) {
     var b = doc.brand || {}, pl = doc.payload || {}, c = pl.customer || {};
     var lines = (pl.options || pl.items || []).map(function (o) {
-      return { what: o.title || o.what || o.name || '', price: o.price };
+      return { what: o.title || o.what || o.name || '',
+               desc: o.detail || o.desc || '', price: o.price };
     }).filter(function (o) { return o.what || Number(o.price); });
 
     var total = Number(pl.paid || doc.total || 0);
@@ -161,7 +164,12 @@ tr.tot td{border-bottom:0;border-top:2px solid var(--ink);padding-top:14px;
       h += '<tr><td>Chimney work</td><td class="amt">' + money(total) + '</td></tr>';
     } else {
       lines.forEach(function (o) {
-        h += '<tr><td>' + esc(o.what || 'Chimney work') + '</td>' +
+        var bl = String(o.desc || '').split(/\n+/).map(function (x) {
+          return x.replace(/^[\s\u00b7\u2022\-\u2013]+/, '').trim();
+        }).filter(Boolean);
+        h += '<tr><td>' + esc(o.what || 'Chimney work') +
+             (bl.length ? '<ul class="bul">' + bl.map(function (x) {
+               return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '') + '</td>' +
              '<td class="amt">' + money(o.price) + '</td></tr>';
       });
     }

@@ -409,9 +409,37 @@ button.lnk{background:none;border:0;cursor:pointer}
 /* The one-line summary under an option name in the estimate editor, and the
    scope notes at the end: the two bits of writing that make the finished
    estimate read like the ones he writes by hand. */
-.opt-edit .e_o_sum{
+.opt-edit .e_o_sum,
+.opt-edit .iv_desc{
   width:100%;margin:8px 0 2px;padding:10px 12px;border:1px solid var(--line);
   border-radius:10px;background:var(--card);color:var(--ink);
   font:15px/1.45 inherit;resize:vertical;
 }
-.opt-edit .e_o_sum:focus{outline:none;border-color:var(--gold)}
+.opt-edit .e_o_sum:focus,
+.opt-edit .iv_desc:focus{outline:none;border-color:var(--gold)}
+
+/* The item picker. The panel inside the dark sheet had no styling at all, so
+   "Pick from your price list" opened something invisible: no list, no search,
+   nothing. This is that panel. */
+.sheet-in{
+  flex:1 1 auto;display:flex;flex-direction:column;min-height:0;
+  margin-top:auto;max-height:88vh;background:var(--bg);
+  border-radius:18px 18px 0 0;padding:14px 14px calc(env(safe-area-inset-bottom,0px) + 14px);
+  box-shadow:0 -8px 30px rgba(0,0,0,.28);
+}
+.sheet-in .sheet-top{color:var(--ink);padding:2px 2px 12px}
+.sheet-in .sheet-top b{font-size:18px;font-weight:800;flex:1}
+.sheet-in .sheet-top .lnk{flex:0 0 auto}
+.sheet-in #pk_q{
+  flex:0 0 auto;width:100%;margin:0 0 12px;padding:13px 14px;
+  border:1px solid var(--line);border-radius:12px;background:var(--card);
+  color:var(--ink);font:16px/1.3 inherit;-webkit-appearance:none;
+}
+.sheet-in #pk_q:focus{outline:none;border-color:var(--gold)}
+.sheet-in .say-list{
+  flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  background:transparent;padding:0;margin:0 0 12px;
+}
+.sheet-in .say-list .pickrow{margin:0 0 8px;padding:12px 14px}
+.sheet-in .empty{flex:0 0 auto;padding:26px 10px;text-align:center;color:var(--muted)}
+.sheet-in > .btn{flex:0 0 auto;margin:0}
