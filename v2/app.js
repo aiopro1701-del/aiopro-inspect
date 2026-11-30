@@ -997,7 +997,7 @@
 
   function estimatesScreen(q) {
     mark('tab');
-    titleEl.textContent = workTitle();
+    titleEl.textContent = 'My Work';
     if (typeof q === 'string') WORK.q = q;
     if (WORK.rows) { workDraw(); return; }
     loading('your work');
@@ -2241,7 +2241,7 @@
     else if (a === 'msg-send') msgSend();
     else if (a === 'msg-back') { state.tab = 'inbox'; render(); }
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
-    else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); titleEl.textContent = workTitle(); workDraw(); }
+    else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); workDraw(); }
     else if (a === 'wk-reload') { WORK.rows = null; estimatesScreen(); }
     else if (a === 'est-new') { estDraft = estBlank(); estimateForm(estDraft); }
     else if (a === 'est-add-opt') {
