@@ -302,3 +302,38 @@ button.lnk{background:none;border:0;cursor:pointer}
 .sheet-bot .btn { margin: 0; }
 .sheet-bot .btn.primary { flex: 2; }
 .sheet-bot .btn.ghost { flex: 1; }
+
+
+/* ---------- the day, one stop at a time ----------
+   Five jobs used to be a wall of small print. Now each stop is a card the
+   size of his hand, he swipes to the next one, and tapping it opens the job. */
+.swipe { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory;
+         -webkit-overflow-scrolling: touch; padding: 2px 0 6px; margin: 0 -16px;
+         padding-left: 16px; padding-right: 16px; scrollbar-width: none; }
+.swipe::-webkit-scrollbar { display: none; }
+.jcard { flex: 0 0 84%; scroll-snap-align: center; background: var(--card);
+         border: 1px solid var(--line); border-radius: 18px; padding: 16px 16px 14px;
+         box-shadow: 0 1px 2px rgba(8,20,14,.05); }
+.jc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.jc-no { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.jc-time { font-weight: 700; font-size: 1.05rem; }
+.jc-name { font-weight: 800; font-size: 1.3rem; margin-top: 8px; }
+.jc-what { color: var(--good); font-weight: 600; margin-top: 2px; }
+.jc-addr { color: var(--muted); margin-top: 6px; line-height: 1.35; }
+.jc-co { color: var(--muted); font-size: .84rem; margin-top: 6px; }
+.jc-open { margin-top: 14px; font-weight: 700; color: var(--good); }
+.swipehint { text-align: center; color: var(--muted); font-size: .82rem; margin: 2px 0 14px; }
+
+.jobhead .t { font-size: 1.35rem; }
+.hd2 { font-size: .74rem; letter-spacing: .08em; text-transform: uppercase;
+       color: var(--muted); margin-bottom: 8px; }
+.note { white-space: pre-wrap; line-height: 1.5; }
+.btns3 { display: flex; gap: 8px; }
+.btns3 .btn { margin: 0; flex: 1; min-width: 0; }
+
+/* the ready-made texts: a list he reads, not a row that runs off the screen */
+.saysheet .sheet-top { padding-top: calc(env(safe-area-inset-top,0px) + 18px); }
+.say-list { flex: 1 1 auto; overflow-y: auto; background: var(--bg);
+            border-radius: 16px 16px 0 0; padding: 14px 14px calc(env(safe-area-inset-bottom,0px) + 14px);
+            display: block; }
+.say-list .btn { display: block; width: 100%; margin: 0 0 10px; text-align: left; }

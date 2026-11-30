@@ -108,9 +108,10 @@
       if (!jobs.length) {
         html += '<div class="empty">Nothing booked for today.</div>';
       } else {
-        html += '<div class="timeline">';
-        jobs.forEach(function (j) { html += timelineCard(j); });
+        html += '<div class="swipe">';
+        jobs.forEach(function (j, i) { html += swipeCard(j, i + 1, jobs.length); });
         html += '</div>';
+        html += '<div class="swipehint">Swipe for the next stop &middot; tap a stop to open it</div>';
       }
 
       html += '<div class="actions">' +
@@ -123,6 +124,68 @@
         '</div>';
       show(html);
     }).catch(gate);
+  }
+
+  /* ---------- a stop, as a card he swipes through ----------
+     One job fills the screen, in the order he drives them. Tapping it opens
+     the job itself, where everything he can do on site is one button away. */
+  function swipeCard(j, n, of) {
+    remember(j);
+    var t = String(j.window_from || '').slice(0, 5);
+    var t2 = String(j.window_to || '').slice(0, 5);
+    return '<div class="jcard" data-job="' + esc(j.id) + '">' +
+      '<div class="jc-top"><span class="jc-no">Stop ' + n + ' of ' + of + '</span>' +
+        '<span class="jc-time">' + (t ? esc(t) + (t2 ? '–' + esc(t2) : '') : 'No time yet') + '</span></div>' +
+      '<div class="jc-name ellipsis">' + esc(j.customer_name || j.title || 'Job') + '</div>' +
+      (j.title && j.customer_name ? '<div class="jc-what ellipsis">' + esc(j.title) + '</div>' : '') +
+      '<div class="jc-addr">' + esc(j.address || '') + '</div>' +
+      (j.source_company ? '<div class="jc-co">' + esc(j.source_company) + '</div>' : '') +
+      '<div class="jc-open">Open this stop</div>' +
+      '</div>';
+  }
+
+  /* ---------- one job, everything he can do on site ---------- */
+  function jobOpen(id) {
+    var j = SAYS[String(id)];
+    if (!j) { return; }
+    state.onJob = j;
+    titleEl.textContent = j.customer_name || 'Job';
+    var t = String(j.window_from || '').slice(0, 5);
+    var t2 = String(j.window_to || '').slice(0, 5);
+    var ph = j.customer_phone ? tel(j.customer_phone) : '';
+    var html = '<div class="card jobhead">' +
+      '<div class="t">' + esc(j.customer_name || 'Job') + '</div>' +
+      (j.title ? '<div class="jc-what">' + esc(j.title) + '</div>' : '') +
+      '<div class="s">' + (t ? esc(t) + (t2 ? '–' + esc(t2) : '') : 'No time yet') + '</div>' +
+      '<div class="s">' + esc(j.address || '') + '</div>' +
+      (j.source_company ? '<div class="s">' + esc(j.source_company) + '</div>' : '') +
+      '<div style="height:12px"></div>' +
+      '<div class="btns3">' +
+        (ph ? '<a class="btn good" href="tel:' + esc(ph) + '">Call</a>' : '') +
+        (ph ? '<button class="btn" data-act="say" data-job="' + esc(j.id) + '">Text</button>' : '') +
+        (j.address ? '<a class="btn" target="_blank" rel="noopener" href="https://maps.google.com/?q=' +
+          encodeURIComponent(j.address) + '">Map</a>' : '') +
+      '</div></div>';
+
+    if (j.description) {
+      html += '<div class="card"><div class="hd2">What you need to know</div>' +
+        '<div class="note">' + esc(j.description) + '</div></div>';
+    }
+
+    html += '<div class="actions">' +
+      '<button class="btn primary" data-act="job-ins">Start the inspection</button>' +
+      '<button class="btn" data-act="job-est">Write an estimate</button>' +
+      '<button class="btn" data-act="job-close">Close this job</button>' +
+      '<button class="btn ghost" data-act="back">Back to the day</button>' +
+      '</div>';
+    show(html);
+  }
+
+  /* Everything he starts from a job already knows who it is for. */
+  function jobCustomer() {
+    var j = state.onJob || {};
+    return { name: j.customer_name || '', address: j.address || '',
+             phone: j.customer_phone || '', email: '' };
   }
 
   function timelineCard(j) {
@@ -212,13 +275,13 @@
       return '<a class="btn" href="sms:' + esc(to) + '?&body=' + encodeURIComponent(r[1]) + '">' + esc(r[0]) + '</a>';
     }).join('');
     var el = document.createElement('div');
-    el.className = 'sheet';
+    el.className = 'sheet saysheet';
     el.id = 'saysheet';
     el.innerHTML = '<div class="sheet-top">' +
         '<div class="t">Text ' + esc(j.customer_name || 'the customer') + '</div>' +
         '<div class="s">It opens in your messages. Change anything you like before you send it.</div>' +
       '</div>' +
-      '<div class="sheet-bot">' + rows +
+      '<div class="say-list">' + rows +
         '<a class="btn" href="sms:' + esc(to) + '">Write my own</a>' +
         '<button class="btn ghost" data-act="say-close">Close</button>' +
       '</div>';
@@ -1454,6 +1517,9 @@
     var gc = ev.target.closest && ev.target.closest('.card.guide');
     if (gc) { gc.classList.toggle('open'); return; }
 
+    var sw = ev.target.closest && ev.target.closest('.jcard[data-job]');
+    if (sw) { jobOpen(sw.getAttribute('data-job')); return; }
+
     var jb = ev.target.closest && ev.target.closest('.boardc[data-job]');
     if (jb && isOffice()) { jobSheet(jb.getAttribute('data-job')); return; }
 
@@ -1483,6 +1549,22 @@
       act.disabled = true; act.textContent = '\u2026';
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
+    }
+    else if (a === 'job-ins') {
+      window.INSPECT_META = jobCustomer();
+      titleEl.textContent = 'Inspection';
+      Inspect.picker();
+    }
+    else if (a === 'job-est') {
+      estDraft = estBlank();
+      estDraft.customer = jobCustomer();
+      estimateForm(estDraft);
+    }
+    else if (a === 'job-close') {
+      var jc = jobCustomer();
+      closingForm();
+      var cn = document.getElementById('c_cust'); if (cn) cn.value = jc.name;
+      var ca = document.getElementById('c_addr'); if (ca) ca.value = jc.address;
     }
     else if (a === 'chase-cold') chaseCold();
     else if (a === 'say') { sayClose(); saySheet(act.getAttribute('data-job')); }

@@ -243,7 +243,7 @@
       if (!t) return;
     }
     var a = t.getAttribute('data-ins');
-    if (a === 'pick') { begin(t.getAttribute('data-k'), {}); return; }
+    if (a === 'pick') { begin(t.getAttribute('data-k'), global.INSPECT_META || {}); return; }
     if (!S) return;
     if (a === 'v') {
       var it = S.steps[S.at].item;
