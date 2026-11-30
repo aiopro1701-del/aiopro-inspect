@@ -261,7 +261,7 @@
       customer_name: v('b_name'), customer_phone: v('b_phone'), address: v('b_addr'),
       title: v('b_title'), day: v('b_day'), from: v('b_from'), to: v('b_to'),
       description: v('b_note')
-    }).then(function () { state.tab = 'today'; render(); })
+    }).then(function () { API.gcalSync(); state.tab = 'today'; render(); })
       .catch(function (e) {
         if (btn) { btn.disabled = false; btn.textContent = 'Send it to the office'; }
         alert(e.message);
@@ -1034,7 +1034,7 @@
     API.moveJob(state.job.id, {
       title: v('jm_title'), assigned_to: v('jm_who'), day: v('jm_day'),
       from: v('jm_from'), to: v('jm_to'), note: v('jm_note'), reviewed: true
-    }).then(function () { jobsScreen(); })
+    }).then(function () { API.gcalSync(); jobsScreen(); })
       .catch(function (e) {
         if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
         alert(e.message);

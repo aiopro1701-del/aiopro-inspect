@@ -150,6 +150,18 @@
     squareConnect: function (token) {
       return rpc('square_token_set', { p_key: deviceKey(), p_token: token });
     },
+    gcalSync: function () {
+      /* The calendar keeps up with the board. Nothing waits on it - if Google
+         is slow or down, the job is already saved and the next save catches up. */
+      var cfg = global.CONFIG;
+      return fetch(cfg.url + '/functions/v1/gcal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': cfg.key,
+                   'Authorization': 'Bearer ' + cfg.key },
+        body: JSON.stringify({ op: 'all' })
+      }).catch(function () { /* never let the calendar hold up the app */ });
+    },
+
     squareLink: function (amount, what, job) {
       /* The link has to be made by talking to Square, which the database
          cannot do and wait for an answer. The office function does it, with
