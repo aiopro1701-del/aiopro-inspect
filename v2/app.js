@@ -126,6 +126,7 @@
   }
 
   function timelineCard(j) {
+    remember(j);
     var t = String(j.window_from || '').slice(0, 5);
     var t2 = String(j.window_to || '').slice(0, 5);
     /* The office needs to see whose job it is. The technician already knows. */
@@ -141,11 +142,89 @@
         (meta.length ? '<div class="tl-meta ellipsis">' + esc(meta.join(' \u00b7 ')) + '</div>' : '') +
         (j.customer_phone
           ? '<div class="tl-act"><a class="lnk" href="tel:' + esc(tel(j.customer_phone)) + '">Call</a>' +
-            '<a class="lnk" href="sms:' + esc(tel(j.customer_phone)) + '">Text</a>' +
+            '<a class="lnk" data-act="say" data-job="' + esc(j.id) + '">Text</a>' +
             (j.address ? '<a class="lnk" target="_blank" rel="noopener" href="https://maps.google.com/?q=' + encodeURIComponent(j.address) + '">Map</a>' : '') +
             '</div>'
           : '') +
       '</div></div>';
+  }
+
+  /* ---------- the things he says to a customer ----------
+     Tapping Text used to open an empty message and leave him to type it on a
+     roof. These are the eight messages he actually sends, already filled in
+     with the name, the time and the address. He can still change a word
+     before it goes - it opens in his own messages app, from his own number. */
+
+  var SAYS = {};                       /* job id -> the job, so the sheet can read it */
+
+  function remember(j) { if (j && j.id) SAYS[String(j.id)] = j; return j; }
+
+  function firstName(n) {
+    n = String(n || '').trim();
+    if (!n) return 'there';
+    return n.split(/\s+/)[0];
+  }
+
+  function dayWord(d) {
+    if (!d) return '';
+    var t = today();
+    if (String(d) === t) return 'today';
+    if (String(d) === addDays(t, 1)) return 'tomorrow';
+    var p = String(d).split('-');
+    var dt = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return dt.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+  }
+
+  function sayList(j) {
+    j = j || {};
+    var who = firstName(j.customer_name);
+    var addr = j.address || 'your place';
+    var d = dayWord(j.scheduled_day);
+    var t1 = String(j.window_from || '').slice(0, 5);
+    var t2 = String(j.window_to || '').slice(0, 5);
+    var when = d ? (t1 && t2 ? d + ' between ' + t1 + ' and ' + t2 : d) : '';
+    var out = [];
+    if (when) out.push(['Confirm the time',
+      'Hi ' + who + ', this is AIO Pro Chimney. We are set for ' + when + ' at ' + addr + '. See you then.']);
+    out.push(['On my way',
+      'Hi ' + who + ', AIO Pro Chimney here. I am on my way to ' + addr + ', about 20 minutes out.']);
+    out.push(['Running late',
+      'Hi ' + who + ', AIO Pro Chimney here. I am running about 20 minutes behind. I will be there as soon as I can.']);
+    out.push(['I am outside',
+      'Hi ' + who + ', AIO Pro Chimney here. I am outside at ' + addr + '.']);
+    out.push(['Nobody came to the door',
+      'Hi ' + who + ', AIO Pro Chimney here. I am at ' + addr + ' and could not reach you. Please give me a call.']);
+    out.push(['Call me back',
+      'Hi ' + who + ', AIO Pro Chimney here. Please give me a call when you get a chance.']);
+    out.push(['Thanks, and a review',
+      'Thank you ' + who + '. If we did a good job today, a short Google review for AIO Pro Chimney would mean a lot to us.']);
+    return out;
+  }
+
+  function saySheet(id) {
+    var j = SAYS[String(id)];
+    if (!j || !j.customer_phone) return;
+    var to = tel(j.customer_phone);
+    var rows = sayList(j).map(function (r) {
+      return '<a class="btn" href="sms:' + esc(to) + '?&body=' + encodeURIComponent(r[1]) + '">' + esc(r[0]) + '</a>';
+    }).join('');
+    var el = document.createElement('div');
+    el.className = 'sheet';
+    el.id = 'saysheet';
+    el.innerHTML = '<div class="sheet-top">' +
+        '<div class="t">Text ' + esc(j.customer_name || 'the customer') + '</div>' +
+        '<div class="s">It opens in your messages. Change anything you like before you send it.</div>' +
+      '</div>' +
+      '<div class="sheet-bot">' + rows +
+        '<a class="btn" href="sms:' + esc(to) + '">Write my own</a>' +
+        '<button class="btn ghost" data-act="say-close">Close</button>' +
+      '</div>';
+    document.body.appendChild(el);
+  }
+
+  function sayClose() {
+    var el = document.getElementById('saysheet');
+    if (el && el.parentNode) el.parentNode.removeChild(el);
   }
 
   /* ---------- a job the technician booked himself ---------- */
@@ -912,7 +991,7 @@
       .then(function (r) {
         var j = (r[0] || []).filter(function (x) { return String(x.id) === String(id); })[0];
         if (!j) { show('<div class="empty">That job is gone.</div>'); return; }
-        state.job = j;
+        state.job = remember(j);
         titleEl.textContent = j.customer_name || 'Job';
         var crew = r[1] || [];
         var opts = '<option value="">Nobody yet</option>' + crew.map(function (p) {
@@ -924,7 +1003,7 @@
             '<div class="s">' + esc(j.address || '') + '</div>' +
             (j.customer_phone ? '<div class="tl-act">' +
               '<a class="lnk" href="tel:' + esc(tel(j.customer_phone)) + '">Call</a>' +
-              '<a class="lnk" href="sms:' + esc(tel(j.customer_phone)) + '">Text</a>' +
+              '<a class="lnk" data-act="say" data-job="' + esc(j.id) + '">Text</a>' +
               (j.address ? '<a class="lnk" target="_blank" rel="noopener" href="https://maps.google.com/?q=' +
                 encodeURIComponent(j.address) + '">Map</a>' : '') + '</div>' : '') +
           '</div>' +
@@ -1317,6 +1396,8 @@
       API.jobReviewed(rid).then(function () { todayScreen(); })
         .catch(function (e) { act.disabled = false; act.textContent = 'Got it'; alert(e.message); });
     }
+    else if (a === 'say') { sayClose(); saySheet(act.getAttribute('data-job')); }
+    else if (a === 'say-close') sayClose();
     else if (a === 'sq-pay') sqPay();
     else if (a === 'sq-close') { SQ.open = false; sqSheet(); payBlock(); }
     else if (a === 'sq-done') sqDone();
@@ -1477,7 +1558,7 @@
 
   function livePoll() {
     if (document.hidden || PULSE.busy || !API.hasKey()) return;
-    if (document.getElementById('sqsheet')) return;
+    if (document.getElementById('sqsheet') || document.getElementById('saysheet')) return;
     PULSE.busy = true;
     API.pulse().then(function (p) {
       PULSE.busy = false;
