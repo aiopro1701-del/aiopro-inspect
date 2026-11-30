@@ -322,8 +322,9 @@
 
   function invBlank() {
     var c = jobCustomer();
-    return { name: c.name, address: c.address, phone: c.phone,
-             items: [{ what: '', price: '' }], paid: 0, job: (state.onJob || {}).id || null };
+    return { name: c.name, address: c.address, phone: c.phone, email: '',
+             items: [{ what: '', price: '' }], paid: 0, sent: false,
+             job: (state.onJob || {}).id || null };
   }
 
   function invTotal() {
@@ -335,6 +336,8 @@
   function invRead() {
     var n = document.getElementById('iv_name'); if (n) INV.name = n.value;
     var a = document.getElementById('iv_addr'); if (a) INV.address = a.value;
+    var p = document.getElementById('iv_phone'); if (p) INV.phone = p.value;
+    var m = document.getElementById('iv_email'); if (m) INV.email = m.value;
     [].forEach.call(document.querySelectorAll('.iv_what'), function (e) {
       INV.items[Number(e.getAttribute('data-i'))].what = e.value;
     });
@@ -349,6 +352,10 @@
     var h = '<div class="card">' +
       '<label class="f"><span>Customer</span><input id="iv_name" type="text" value="' + esc(INV.name || '') + '"></label>' +
       '<label class="f"><span>Address</span><input id="iv_addr" type="text" value="' + esc(INV.address || '') + '"></label>' +
+      '<div class="btns2">' +
+        '<label class="f" style="margin:0"><span>Phone</span><input id="iv_phone" type="tel" inputmode="tel" value="' + esc(INV.phone || '') + '"></label>' +
+        '<label class="f" style="margin:0"><span>Email for the receipt</span><input id="iv_email" type="email" inputmode="email" value="' + esc(INV.email || '') + '"></label>' +
+      '</div>' +
       '</div>';
 
     h += '<div class="hd">What he is paying for</div>';
@@ -366,17 +373,36 @@
     h += '<div class="esttotal"><span>Total</span><b id="iv_total">' + money(invTotal()) + '</b></div>';
 
     if (INV.paid) {
-      h += '<div class="card good-note"><b>Paid ' + money(INV.paid) + ' on the card.</b>' +
-        '<div class="s">Square has emailed him the receipt. Record it so it lands in the day and in the pay report.</div></div>';
+      h += '<div class="card paid-card">' +
+        '<div class="paid-tick">\u2713</div>' +
+        '<div class="paid-big">Thank you</div>' +
+        '<div class="paid-sum">' + money(INV.paid) + ' paid on the card</div>' +
+        '<div class="s">' + esc(INV.name || '') + (INV.address ? ' \u00b7 ' + esc(INV.address) : '') + '</div>' +
+        (INV.sent ? '<div class="paid-sent">Receipt sent</div>' : '') +
+        '</div>';
       h += '<div class="actions">' +
-        '<button class="btn primary" data-act="iv-close">Record the closing</button>' +
-        '<button class="btn ghost" data-act="back">Done</button></div>';
+        (INV.phone
+          ? '<a class="btn primary" data-act="iv-sent" href="sms:' + esc(tel(INV.phone)) + '?&body=' +
+              encodeURIComponent(receiptText()) + '">Send the receipt</a>'
+          : '<button class="btn primary" data-act="iv-needphone">Send the receipt</button>') +
+        '<button class="btn" data-act="iv-close">Close the job</button>' +
+        '<button class="btn ghost" data-act="back">Back</button></div>';
     } else {
       h += '<div class="actions">' +
         '<button class="btn primary" data-act="iv-charge">Take the card</button>' +
         '<button class="btn ghost" data-act="back">Back</button></div>';
     }
     show(h);
+  }
+
+  /* What the customer gets: what he paid for, what it cost, and who from.
+     Short enough to read on a lock screen. */
+  function receiptText() {
+    var lines = (INV.items || []).filter(function (i) { return i.what; })
+      .map(function (i) { return i.what + (Number(i.price) ? ' ' + money(i.price) : ''); });
+    return 'AIO Pro Chimney - receipt for ' + (INV.name || 'your chimney work') + '.\n' +
+           (lines.length ? lines.join('\n') + '\n' : '') +
+           'Paid ' + money(INV.paid) + ' on the card today. Thank you.';
   }
 
   function invCharge() {
@@ -1717,6 +1743,8 @@
     else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', price: '' }); invScreen(); }
     else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
     else if (a === 'iv-charge') invCharge();
+    else if (a === 'iv-sent') { INV.sent = true; setTimeout(invScreen, 600); }
+    else if (a === 'iv-needphone') alert('Put his number in first and the receipt can go to him.');
     else if (a === 'iv-close') {
       var iv = INV;
       closingForm();

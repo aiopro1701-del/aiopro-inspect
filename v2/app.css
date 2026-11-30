@@ -352,3 +352,11 @@ button.lnk{background:none;border:0;cursor:pointer}
 .pad-bot { margin-top: 14px; display: flex; gap: 8px; align-items: center; }
 .pad-bot .btn { margin: 0; flex: 1; }
 .pad-bot .s { color: var(--muted); text-align: center; width: 100%; }
+
+/* the moment the card goes through */
+.paid-card { text-align: center; border-color: var(--good); }
+.paid-tick { width: 56px; height: 56px; margin: 6px auto 10px; border-radius: 50%;
+             background: var(--good); color: #fff; font-size: 2rem; line-height: 56px; }
+.paid-big { font-size: 1.5rem; font-weight: 800; }
+.paid-sum { font-size: 1.1rem; font-weight: 700; color: var(--good); margin: 4px 0 6px; }
+.paid-sent { margin-top: 10px; font-weight: 700; color: var(--good); }
