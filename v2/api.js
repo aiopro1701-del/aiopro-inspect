@@ -141,6 +141,11 @@
        The account token never comes near this file. It lives in the office
        database, and the phone only asks for a link to a page the customer
        pays on. */
+    /* A single number that changes whenever anything in the business does.
+       The app asks for it every few seconds and refreshes itself - no pulling
+       down, no refresh button. */
+    pulse: function () { return rpc('pulse', { p_key: deviceKey() }); },
+
     squareStatus: function () { return rpc('square_status', { p_key: deviceKey() }); },
     squareConnect: function (token) {
       return rpc('square_token_set', { p_key: deviceKey(), p_token: token });

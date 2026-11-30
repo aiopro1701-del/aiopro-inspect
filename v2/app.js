@@ -1401,7 +1401,46 @@
       var k = (document.getElementById('k') || {}).value || '';
       if (k.trim().length < 16) { alert('That code looks too short.'); return; }
       API.setDeviceKey(k.trim());
-      boot();
+    
+  /* ---------- it keeps itself up to date ----------
+     He should never have to refresh. Every few seconds the app asks the
+     office for one number - the stamp of the last thing that happened
+     anywhere in the business. If it moved, the screen he is on reloads
+     itself. It never does that while he is typing, and never over a form
+     he has started filling in. */
+
+  var PULSE = { last: null, busy: false };
+
+  function typing() {
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+    var f = view.querySelectorAll('input, textarea');
+    for (var i = 0; i < f.length; i++) {
+      if (f[i].type !== 'checkbox' && f[i].type !== 'radio' && String(f[i].value || '').trim()) return true;
+    }
+    return false;
+  }
+
+  function livePoll() {
+    if (document.hidden || PULSE.busy || !API.hasKey()) return;
+    if (document.getElementById('sqsheet')) return;
+    PULSE.busy = true;
+    API.pulse().then(function (p) {
+      PULSE.busy = false;
+      p = String(p || '');
+      if (!PULSE.last) { PULSE.last = p; return; }
+      if (p === PULSE.last) return;
+      PULSE.last = p;
+      if (typing()) return;          /* his hands are on it - leave it alone */
+      render();
+    }).catch(function () { PULSE.busy = false; });
+  }
+
+  setInterval(livePoll, 15 * 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
+  window.addEventListener('online', livePoll);
+
+  boot();
     }
   });
 
@@ -1454,6 +1493,45 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && API.hasKey() && state.tab !== 'people') render();
   });
+
+
+  /* ---------- it keeps itself up to date ----------
+     He should never have to refresh. Every few seconds the app asks the
+     office for one number - the stamp of the last thing that happened
+     anywhere in the business. If it moved, the screen he is on reloads
+     itself. It never does that while he is typing, and never over a form
+     he has started filling in. */
+
+  var PULSE = { last: null, busy: false };
+
+  function typing() {
+    var a = document.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+    var f = view.querySelectorAll('input, textarea');
+    for (var i = 0; i < f.length; i++) {
+      if (f[i].type !== 'checkbox' && f[i].type !== 'radio' && String(f[i].value || '').trim()) return true;
+    }
+    return false;
+  }
+
+  function livePoll() {
+    if (document.hidden || PULSE.busy || !API.hasKey()) return;
+    if (document.getElementById('sqsheet')) return;
+    PULSE.busy = true;
+    API.pulse().then(function (p) {
+      PULSE.busy = false;
+      p = String(p || '');
+      if (!PULSE.last) { PULSE.last = p; return; }
+      if (p === PULSE.last) return;
+      PULSE.last = p;
+      if (typing()) return;          /* his hands are on it - leave it alone */
+      render();
+    }).catch(function () { PULSE.busy = false; });
+  }
+
+  setInterval(livePoll, 15 * 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
+  window.addEventListener('online', livePoll);
 
   boot();
 })();
