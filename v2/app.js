@@ -911,7 +911,7 @@
      estimates, inspections and reports, each with its date and the file
      itself one tap away. */
 
-  var WORK = { rows: null, q: '', filter: 'estimate' };
+  var WORK = { rows: null, q: '', filter: 'all' };
 
   var WORK_KINDS = [
     { key: 'invoice',    label: 'Invoices',               match: ['invoice'] },
@@ -966,9 +966,15 @@
       return { g: g, list: rows.filter(function (d) { return g.match.indexOf(d.kind) >= 0; }) };
     });
 
-    /* One kind on the screen at a time. An estimate is not an invoice and he
-       does not want them stacked into one column. */
-    var html = '<div class="chips">';
+    var html = '<div class="searchrow">' +
+      '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(WORK.q || '') + '"></div>' +
+      '<button class="btn primary big" data-act="newwork">New work</button>';
+
+    /* Everything together by default, each kind under its own heading, and a
+       chip to look at one kind on its own. */
+    html += '<div class="chips">' +
+      '<button class="chip' + (WORK.filter === 'all' ? ' on' : '') +
+      '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>';
     groups.forEach(function (x) {
       html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') +
         '" data-act="wk-filter" data-k="' + x.g.key + '">' +
@@ -976,26 +982,17 @@
     });
     html += '</div>';
 
-    html += '<div class="searchrow">' +
-      '<input id="e_q" type="search" placeholder="Name, address or number" value="' + esc(WORK.q || '') + '"></div>' +
-      '<button class="btn primary big" data-act="newwork">New work</button>';
+    var any = 0;
+    groups.forEach(function (x) {
+      if (WORK.filter !== 'all' && WORK.filter !== x.g.key) return;
+      if (!x.list.length) return;
+      any += x.list.length;
+      html += '<div class="hd">' + x.g.label + ' \u00b7 ' + x.list.length + '</div>';
+      x.list.forEach(function (d) { html += workRow(d); });
+    });
 
-    var here = null;
-    groups.forEach(function (x) { if (x.g.key === WORK.filter) here = x; });
-    if (!here) here = groups[0];
-
-    if (!here.list.length) {
-      html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
-    } else {
-      here.list.forEach(function (d) { html += workRow(d); });
-    }
+    if (!any) html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
     show(html);
-  }
-
-  function workTitle() {
-    var g = null;
-    WORK_KINDS.forEach(function (k) { if (k.key === WORK.filter) g = k; });
-    return 'My Work \u00b7 ' + (g ? g.label : 'All');
   }
 
   function estimatesScreen(q) {
