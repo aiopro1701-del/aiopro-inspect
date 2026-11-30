@@ -2076,6 +2076,25 @@
   global_render();
   function global_render() { window.renderApp = render; }
 
+  /* What the inspection screen hands back to the app when he is finished. */
+  window.afterInspection = function (what, doc) {
+    if (!doc) return;
+    if (what === 'send') {
+      state.sendingDoc = doc;
+      estSendSheet(doc);
+      return;
+    }
+    if (what === 'toest') {
+      estDraft = {
+        id: '',
+        customer: doc.customer || {},
+        found: doc.found || '',
+        options: [{ title: '', detail: '', price: '' }]
+      };
+      estimateForm(estDraft);
+    }
+  };
+
   /* ---------- the app remembers where he was ----------
      A man puts the phone in his pocket, takes a call, comes back. The browser
      may have thrown the page away while it was backgrounded. Nothing he was in

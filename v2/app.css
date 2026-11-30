@@ -374,3 +374,12 @@ button.lnk{background:none;border:0;cursor:pointer}
 .wrow{padding-bottom:10px}
 .wfoot{margin-top:8px;padding-top:8px;border-top:1px solid var(--line,#eceef1)}
 .wfile{font-weight:600}
+
+/* inspection: several photos per checkpoint, and a checkpoint left out */
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.shot1{position:relative}
+.shot1 img{width:100%;border-radius:10px;display:block;margin:0}
+.shotx{position:absolute;top:6px;right:6px;width:28px;height:28px;border-radius:50%;
+  border:0;background:rgba(0,0,0,.62);color:#fff;font-size:17px;line-height:1;cursor:pointer}
+.btn.na{margin:-8px 0 16px}
+.btn.na.on{border-color:var(--line);color:var(--muted);text-decoration:line-through}
