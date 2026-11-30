@@ -1401,94 +1401,7 @@
       var k = (document.getElementById('k') || {}).value || '';
       if (k.trim().length < 16) { alert('That code looks too short.'); return; }
       API.setDeviceKey(k.trim());
-    
-  /* ---------- it keeps itself up to date ----------
-     He should never have to refresh. Every few seconds the app asks the
-     office for one number - the stamp of the last thing that happened
-     anywhere in the business. If it moved, the screen he is on reloads
-     itself. It never does that while he is typing, and never over a form
-     he has started filling in. */
-
-  var PULSE = { last: null, busy: false };
-
-  function typing() {
-    var a = document.activeElement;
-    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
-    var f = view.querySelectorAll('input, textarea');
-    for (var i = 0; i < f.length; i++) {
-      if (f[i].type !== 'checkbox' && f[i].type !== 'radio' && String(f[i].value || '').trim()) return true;
-    }
-    return false;
-  }
-
-  function livePoll() {
-    if (document.hidden || PULSE.busy || !API.hasKey()) return;
-    if (document.getElementById('sqsheet')) return;
-    PULSE.busy = true;
-    API.pulse().then(function (p) {
-      PULSE.busy = false;
-      p = String(p || '');
-      if (!PULSE.last) { PULSE.last = p; return; }
-      if (p === PULSE.last) return;
-      PULSE.last = p;
-      if (typing()) return;          /* his hands are on it - leave it alone */
-      render();
-    }).catch(function () { PULSE.busy = false; });
-  }
-
-  setInterval(livePoll, 15 * 1000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) livePoll(); });
-  window.addEventListener('online', livePoll);
-
-
-  /* ---------- the live wire ----------
-     The office pushes a single word down a socket the moment anything
-     happens - a job booked, a closing filed, a message in. The app hears it
-     and checks the stamp straight away, so the screen moves within a second
-     instead of waiting for the next look. If the socket drops, the fifteen
-     second check above still carries it. */
-
-  function liveWire() {
-    var cfg = window.CONFIG, ws = null, hb = null, tries = 0;
-
-    function retry() { tries++; setTimeout(open, Math.min(30000, 2000 * tries)); }
-
-    function open() {
-      if (!window.WebSocket || !cfg || !cfg.url) return;
-      try {
-        ws = new WebSocket(cfg.url.replace(/^http/, 'ws') +
-          '/realtime/v1/websocket?apikey=' + encodeURIComponent(cfg.key) + '&vsn=1.0.0');
-      } catch (e) { return retry(); }
-
-      ws.onopen = function () {
-        tries = 0;
-        try {
-          ws.send(JSON.stringify({ topic: 'realtime:aio', event: 'phx_join',
-            payload: { config: { broadcast: { self: false }, private: false } }, ref: '1' }));
-        } catch (e) {}
-        hb = setInterval(function () {
-          try { ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(Date.now()) })); }
-          catch (e) {}
-        }, 25000);
-      };
-
-      ws.onmessage = function (m) {
-        var d = null;
-        try { d = JSON.parse(m.data); } catch (e) { return; }
-        if (!d || d.event !== 'broadcast') return;
-        livePoll();
-      };
-
-      ws.onclose = function () { clearInterval(hb); retry(); };
-      ws.onerror = function () { try { ws.close(); } catch (e) {} };
-    }
-
-    open();
-  }
-
-  liveWire();
-
-  boot();
+      boot();
     }
   });
 
@@ -1591,6 +1504,7 @@
 
   function liveWire() {
     var cfg = window.CONFIG, ws = null, hb = null, tries = 0;
+    var mark = window.AIO_LIVE = { connected: false, pushes: 0 };
 
     function retry() { tries++; setTimeout(open, Math.min(30000, 2000 * tries)); }
 
@@ -1603,6 +1517,7 @@
 
       ws.onopen = function () {
         tries = 0;
+        mark.connected = true;
         try {
           ws.send(JSON.stringify({ topic: 'realtime:aio', event: 'phx_join',
             payload: { config: { broadcast: { self: false }, private: false } }, ref: '1' }));
@@ -1617,10 +1532,11 @@
         var d = null;
         try { d = JSON.parse(m.data); } catch (e) { return; }
         if (!d || d.event !== 'broadcast') return;
+        mark.pushes++;
         livePoll();
       };
 
-      ws.onclose = function () { clearInterval(hb); retry(); };
+      ws.onclose = function () { mark.connected = false; clearInterval(hb); retry(); };
       ws.onerror = function () { try { ws.close(); } catch (e) {} };
     }
 
