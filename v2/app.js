@@ -1115,10 +1115,79 @@
     state.sendingDoc = d;
   }
 
+  /* Estimates written in the old builder keep their money in option.items,
+     with a quantity and a price per line, a discount and a tax rate. They are
+     records now, not drafts, so he reads them back rather than edits them. */
+
+  function lnum(v) {
+    var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, ''));
+    return isFinite(n) ? n : 0;
+  }
+
+  function legacyOptTotal(o, tax) {
+    var sub = (o.items || []).reduce(function (a, it) {
+      return a + (it.opt ? 0 : lnum(it.qty) * lnum(it.price));
+    }, 0);
+    var taxed = Math.max(0, sub - lnum(o.disc));
+    return taxed + taxed * lnum(tax) / 100;
+  }
+
+  function isLegacyEst(d) {
+    var o = ((d.payload || {}).options || [])[0];
+    return !!(o && o.items);
+  }
+
+  function estLegacy(d) {
+    var pl = d.payload || {}, c = pl.customer || {}, tax = lnum(pl.tax);
+    titleEl.textContent = d.number || pl.no || 'Estimate';
+
+    var h = '<div class="card">' +
+      '<div class="t">' + esc(c.name || '') + '</div>' +
+      '<div class="s">' + esc(c.address || '') + '</div>' +
+      (c.phone ? '<div class="s">' + esc(c.phone) + '</div>' : '') +
+      (c.email ? '<div class="s">' + esc(c.email) + '</div>' : '') +
+      '</div>';
+
+    if (pl.found) {
+      h += '<div class="hd">What we found</div><div class="card"><div class="s">' +
+        esc(pl.found).replace(/\n/g, '<br>') + '</div></div>';
+    }
+
+    var grand = 0;
+    (pl.options || []).forEach(function (o, i) {
+      var t = legacyOptTotal(o, tax);
+      grand += t;
+      h += '<div class="hd">' + esc(o.name || ('Option ' + (i + 1))) + '</div><div class="card">';
+      (o.items || []).forEach(function (it) {
+        var line = lnum(it.qty) * lnum(it.price);
+        h += '<div class="row"><div class="grow"><div class="t ellipsis">' + esc(it.name || '') + '</div>' +
+          (it.desc ? '<div class="s">' + esc(String(it.desc).split('\n')[0]) + '</div>' : '') + '</div>' +
+          '<div class="estright"><div class="estsum">' + estMoney(line) + '</div>' +
+          (it.opt ? '<span class="pill quiet">optional</span>' : '') + '</div></div>';
+      });
+      if (lnum(o.disc)) {
+        h += '<div class="row"><div class="grow s">Discount</div>' +
+          '<div class="estsum">-' + estMoney(lnum(o.disc)) + '</div></div>';
+      }
+      h += '<div class="esttotal"><span>Option total</span><b>' + estMoney(t) + '</b></div></div>';
+    });
+
+    h += '<div class="esttotal"><span>' +
+      ((pl.options || []).length > 1 ? 'If he takes everything' : 'Total') +
+      '</span><b>' + estMoney(grand) + '</b></div>';
+
+    h += '<div class="actions">' +
+      (d.share_id ? '<a class="btn" target="_blank" rel="noopener" href="sign.html?d=' + esc(d.share_id) + '">Open the file</a>' : '') +
+      '<button class="btn ghost" data-act="est-list">Back</button>' +
+      '</div>';
+    show(h);
+  }
+
   function estOpen(id) {
     loading('it');
     API.doc(id).then(function (d) {
-      if (d.kind === 'inspection') { reportView(d); return; }
+      if (d.kind === 'inspection' || d.kind === 'report') { reportView(d); return; }
+      if (isLegacyEst(d)) { estLegacy(d); return; }
       var pl = d.payload || {};
       estDraft = { id: d.id, share_id: d.share_id, number: d.number,
                    customer: pl.customer || {}, found: pl.found || '',
