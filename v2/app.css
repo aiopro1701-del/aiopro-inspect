@@ -405,3 +405,13 @@ button.lnk{background:none;border:0;cursor:pointer}
 .optname{width:100%;font-weight:700;margin:0}
 .empty.small{padding:14px;font-size:13px}
 .pickrow{display:block;width:100%;text-align:left}
+
+/* The one-line summary under an option name in the estimate editor, and the
+   scope notes at the end: the two bits of writing that make the finished
+   estimate read like the ones he writes by hand. */
+.opt-edit .e_o_sum{
+  width:100%;margin:8px 0 2px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);color:var(--ink);
+  font:15px/1.45 inherit;resize:vertical;
+}
+.opt-edit .e_o_sum:focus{outline:none;border-color:var(--gold)}

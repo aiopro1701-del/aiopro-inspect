@@ -1048,11 +1048,11 @@
      tap away and back */
   var estDraft = null;
 
-  function optBlank(n) { return { name: 'Option ' + n, items: [], disc: '' }; }
+  function optBlank(n) { return { name: 'Option ' + n, summary: '', items: [], disc: '' }; }
 
   function estBlank() {
-    return { id: '', customer: { name: '', address: '', phone: '', email: '' },
-             found: '', tax: '', options: [optBlank(1)] };
+    return { id: '', title: '', customer: { name: '', address: '', phone: '', email: '' },
+             found: '', notes: '', tax: '', options: [optBlank(1)] };
   }
 
   /* An estimate written in the old builder, or in the first version of this
@@ -1063,11 +1063,12 @@
     d.options = (d.options || []).map(function (o, i) {
       if (o && o.items) {
         return { name: o.name || o.title || ('Option ' + (i + 1)),
+                 summary: o.summary || '',
                  items: o.items, disc: o.disc || '' };
       }
       var one = { name: o.title || '', desc: o.detail || '', qty: 1,
                   price: o.price === 0 || o.price ? o.price : '', opt: false };
-      return { name: o.title || ('Option ' + (i + 1)),
+      return { name: o.title || ('Option ' + (i + 1)), summary: o.summary || '',
                items: (one.name || one.price) ? [one] : [], disc: '' };
     });
     if (!d.options.length) d.options = [optBlank(1)];
@@ -1110,6 +1111,9 @@
     var tax = lnum(estDraft.tax);
 
     var h = '<div class="card">' +
+      '<label class="f"><span>What this estimate is for</span><input id="e_title" type="text" ' +
+        'placeholder="Chimney Cap, Crown Repair and Access Hole Closure" value="' +
+        esc(estDraft.title || '') + '"></label>' +
       '<label class="f"><span>Customer</span><input id="e_name" type="text" value="' + esc(c.name || '') + '"></label>' +
       '<label class="f"><span>Address</span><input id="e_addr" type="text" value="' + esc(c.address || '') + '"></label>' +
       '<div class="btns2">' +
@@ -1126,7 +1130,10 @@
             esc(o.name || ('Option ' + (i + 1))) + '"></div>' +
           (estDraft.options.length > 1
             ? '<button class="lnk danger" data-act="est-del-opt" data-i="' + i + '">Remove</button>' : '') +
-        '</div>';
+        '</div>' +
+        '<textarea class="e_o_sum" data-o="' + i + '" rows="2" ' +
+          'placeholder="One line he reads first \u2014 what gets done and why.">' +
+          esc(o.summary || '') + '</textarea>';
 
       if (!(o.items || []).length) {
         h += '<div class="empty small">Nothing on this option yet.</div>';
@@ -1144,6 +1151,10 @@
     });
 
     h += '<button class="btn quiet" data-act="est-add-opt">Add another option</button>';
+    h += '<div class="card"><label class="f"><span>Scope notes</span>' +
+      '<textarea id="e_notes" rows="5" placeholder="One per line. Warranty, what is not ' +
+      'included, what you need from him on the day.">' + esc(estDraft.notes || '') +
+      '</textarea></label></div>';
     h += '<div class="esttotal"><span>' +
       (estDraft.options.length > 1 ? 'If he takes everything' : 'Total') +
       '</span><b id="e_total">' + estMoney(estTotalOf(estDraft)) + '</b></div>';
@@ -1175,14 +1186,18 @@
                  price: p == null ? (it.price || '') : p,
                  opt:  op == null ? !!it.opt : !!op };
       });
+      var sumEl = document.querySelector('.e_o_sum[data-o="' + i + '"]');
       return { name: nameEl ? nameEl.value : (o.name || ('Option ' + (i + 1))),
+               summary: sumEl ? sumEl.value : (o.summary || ''),
                items: items,
                disc: discEl ? discEl.value : (o.disc || '') };
     });
     return {
       id: estDraft && estDraft.id ? estDraft.id : '',
+      title: v('e_title'),
       customer: { name: v('e_name'), address: v('e_addr'), phone: v('e_phone'), email: v('e_email') },
       found: v('e_found'),
+      notes: v('e_notes'),
       tax: estDraft.tax || '',
       options: opts
     };
@@ -1208,14 +1223,18 @@
     });
     CAT.rows = null;
 
+    var who = (state.me && state.me.name) || '';
+    if (who && state.me && /owner/i.test(state.me.role || '')) who += ', Owner';
     API.saveDoc({ id: d.id, kind: 'estimate', title: d.customer.name,
-                  payload: { customer: d.customer, found: d.found, tax: d.tax,
+                  payload: { title: d.title, customer: d.customer, found: d.found,
+                             notes: d.notes, tax: d.tax,
                              options: d.options,
                              date: (estDraft && estDraft.date) || new Date().toISOString(),
-                             preparedBy: (state.me && state.me.name) || '' } })
+                             preparedBy: who } })
       .then(function (r) {
-        estDraft = { id: r.id, share_id: r.share_id, number: r.number,
-                     customer: d.customer, found: d.found, tax: d.tax, options: d.options };
+        estDraft = { id: r.id, share_id: r.share_id, number: r.number, title: d.title,
+                     customer: d.customer, found: d.found, notes: d.notes,
+                     tax: d.tax, options: d.options };
         WORK.rows = null;
         if (then) then(estDraft); else estimateForm(estDraft);
       })
@@ -1480,8 +1499,9 @@
       state.openDoc = d;
       var pl = d.payload || {};
       estDraft = { id: d.id, share_id: d.share_id, number: d.number,
-                   customer: pl.customer || {}, found: pl.found || '',
-                   options: pl.options || [] };
+                   title: pl.title || '', customer: pl.customer || {},
+                   found: pl.found || '', notes: pl.notes || '', tax: pl.tax || '',
+                   date: pl.date || '', options: pl.options || [] };
       if (d.signed_at) { estSigned(d); return; }
       estimateForm(estDraft);
     }).catch(gate);
