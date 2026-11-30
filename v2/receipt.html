@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>Your receipt</title>
+<style>
+/* The receipt the customer keeps. White like paper whatever the phone is set
+   to, and built to print straight to a PDF. */
+:root{
+  --ink:#14201a; --muted:#5f6b64; --faint:#8b958f; --line:#e2e7e4;
+  --card:#ffffff; --bg:#f4f6f5; --paper:#ffffff;
+  --green:#0a7d4a; --green-ink:#065f37; --green-wash:#eaf6f0;
+  --gold:#c9a227; --char:#11201a; --r:14px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);
+  font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  -webkit-text-size-adjust:100%}
+.sheet{max-width:720px;margin:0 auto;background:var(--paper);min-height:100vh;
+  box-shadow:0 1px 3px rgba(0,0,0,.07)}
+.wrap{padding:0 20px 60px}
+
+.brand{background:var(--char);color:#fff;padding:20px;display:flex;align-items:center;gap:14px}
+.brand img{width:56px;height:56px;border-radius:10px;object-fit:contain;background:#fff;
+  flex:0 0 auto;padding:3px}
+.brand .nm{font-size:20px;font-weight:800;letter-spacing:-.3px;line-height:1.2}
+.brand .kind{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--gold);margin-top:4px}
+.brand .no{margin-left:auto;text-align:right;font-size:12px;color:#c3cdc7;line-height:1.5}
+.brand .no b{display:block;font-size:15px;color:#fff;font-weight:700}
+
+.paid{background:var(--green-wash);border:1px solid var(--green);border-radius:var(--r);
+  padding:22px;margin:20px 0 6px;text-align:center}
+.paid .big{font-size:36px;font-weight:800;color:var(--green-ink);line-height:1.1}
+.paid .lab{font-size:11px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--green-ink);margin-bottom:6px}
+.paid .how{font-size:14px;color:var(--green-ink);margin-top:8px;font-weight:650}
+
+.facts{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);
+  border-radius:var(--r);overflow:hidden;margin:18px 0 4px}
+.facts div{padding:12px 14px;border-bottom:1px solid var(--line)}
+.facts div:nth-child(odd){border-right:1px solid var(--line)}
+.facts div:nth-last-child(-n+2){border-bottom:0}
+.facts span{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--faint);margin-bottom:3px}
+.facts b{font-weight:650;font-size:15px}
+
+h2{font-size:12px;font-weight:800;color:var(--faint);text-transform:uppercase;
+  letter-spacing:.09em;margin:30px 0 10px;padding-bottom:7px;border-bottom:1px solid var(--line)}
+
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:12px 0;border-bottom:1px solid var(--line);vertical-align:top}
+td.amt{text-align:right;white-space:nowrap;font-weight:650;padding-left:14px}
+tr.tot td{border-bottom:0;border-top:2px solid var(--ink);padding-top:14px;
+  font-size:19px;font-weight:800}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+  padding:16px;margin:14px 0}
+.btn{display:block;width:100%;font:inherit;font-weight:700;padding:15px;border-radius:12px;
+  border:1px solid var(--line);background:#fff;color:var(--ink);cursor:pointer;margin-top:18px;
+  text-align:center;text-decoration:none}
+.foot{color:var(--muted);font-size:12.5px;margin-top:30px;border-top:1px solid var(--line);
+  padding-top:16px;line-height:1.6}
+.err{background:#fdeceb;color:#b4342b;border-radius:var(--r);padding:16px;margin:24px 0}
+
+@media print{
+  @page{margin:14mm}
+  html,body{background:#fff}
+  .sheet{box-shadow:none;max-width:none}
+  .noprint{display:none !important}
+  .brand,.paid{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<div class="sheet"><div id="root"><div class="wrap">
+  <p style="color:#5f6b64;padding:28px 0">Loading your receipt&hellip;</p>
+</div></div></div>
+<script src="config.js"></script>
+<script>
+(function () {
+  var root = document.getElementById('root');
+  var share = new URLSearchParams(location.search).get('d') || '';
+  var LOGO = 'https://aioprochimney.com/images/logo.jpg';
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function money(n) {
+    return '$' + (Number(n) || 0).toLocaleString('en-US',
+      { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function day(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d)) return String(s).slice(0, 10);
+    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+  }
+  function rpc(fn, args) {
+    var c = window.CONFIG;
+    return fetch(c.url + '/rest/v1/rpc/v2_' + fn, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: c.key, Authorization: 'Bearer ' + c.key },
+      body: JSON.stringify(args)
+    }).then(function (r) {
+      return r.text().then(function (t) {
+        var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) { d = t; }
+        if (!r.ok) throw new Error((d && d.message) || ('the server said ' + r.status));
+        return d;
+      });
+    });
+  }
+
+  if (!share) {
+    root.innerHTML = '<div class="wrap"><div class="err">This link is incomplete.</div></div>';
+    return;
+  }
+
+  rpc('doc_public_get', { p_share: share }).then(draw).catch(function (e) {
+    root.innerHTML = '<div class="wrap"><div class="err">We could not open this receipt.<br>' +
+      esc(e.message) + '</div></div>';
+  });
+
+  function draw(doc) {
+    var b = doc.brand || {}, pl = doc.payload || {}, c = pl.customer || {};
+    var lines = (pl.options || pl.items || []).map(function (o) {
+      return { what: o.title || o.what || o.name || '', price: o.price };
+    }).filter(function (o) { return o.what || Number(o.price); });
+
+    var total = Number(pl.paid || doc.total || 0);
+    if (!total) total = lines.reduce(function (s, o) { return s + (Number(o.price) || 0); }, 0);
+
+    /* No method written down means it was cash. */
+    var how = pl.method || 'Cash';
+
+    var h = '<div class="brand">' +
+        '<img src="' + LOGO + '" alt="">' +
+        '<div><div class="nm">' + esc(b.name || 'AIO Pro Chimney') + '</div>' +
+        '<div class="kind">Receipt</div></div>' +
+        '<div class="no">' + (doc.number ? '<b>#' + esc(doc.number) + '</b>' : '') +
+          esc(day(pl.paidOn || doc.created_at)) + '</div>' +
+      '</div><div class="wrap">';
+
+    h += '<div class="paid"><div class="lab">Paid in full — thank you</div>' +
+      '<div class="big">' + money(total) + '</div>' +
+      '<div class="how">' + esc(how) + '</div></div>';
+
+    h += '<div class="facts">' +
+      '<div><span>Billed to</span><b>' + esc(c.name || '—') + '</b></div>' +
+      '<div><span>Date paid</span><b>' + esc(day(pl.paidOn || doc.created_at) || '—') + '</b></div>' +
+      '<div><span>Property</span><b>' + esc(c.address || '—') + '</b></div>' +
+      '<div><span>Received by</span><b>' + esc(pl.by || b.name || 'AIO Pro Chimney') + '</b></div>' +
+      '</div>';
+
+    h += '<h2>What you paid for</h2><table>';
+    if (!lines.length) {
+      h += '<tr><td>Chimney work</td><td class="amt">' + money(total) + '</td></tr>';
+    } else {
+      lines.forEach(function (o) {
+        h += '<tr><td>' + esc(o.what || 'Chimney work') + '</td>' +
+             '<td class="amt">' + money(o.price) + '</td></tr>';
+      });
+    }
+    h += '<tr class="tot"><td>Total paid</td><td class="amt">' + money(total) + '</td></tr></table>';
+
+    h += '<div class="noprint"><button class="btn" id="pdf">Save this receipt as a PDF</button></div>';
+
+    h += '<div class="foot"><b>All In One Pro LLC</b>, trading as ' + esc(b.name || 'AIO Pro Chimney') +
+      (b.phone ? ' &middot; ' + esc(b.phone) : '') +
+      (b.email ? ' &middot; ' + esc(b.email) : '') +
+      '<br>CSIA &amp; NCSG member. Fully insured.' +
+      '<br><br>Thank you for your business. Keep this receipt for your records — ' +
+      'any warranty on the work runs from the date above.</div>';
+
+    h += '</div>';
+    root.innerHTML = h;
+    var p = document.getElementById('pdf');
+    if (p) p.addEventListener('click', function () { window.print(); });
+  }
+})();
+</script>
+</body>
+</html>

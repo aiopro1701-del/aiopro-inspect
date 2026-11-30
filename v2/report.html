@@ -3,57 +3,105 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
 <title>Your chimney report</title>
 <style>
-:root{--ink:#0f1a14;--muted:#5f6b64;--line:#e4e8e5;--card:#fff;--bg:#fff;
-      --green:#0a7d4a;--green-ink:#065f37;--green-wash:#e8f5ee;
-      --red:#b4342b;--red-wash:#fdeceb;--amber:#8a5a12;--amber-wash:#fdf3e2;--r:14px}
+/* A customer-facing document. It is white whatever the phone is set to, so it
+   reads, prints and forwards like paper rather than like an app screen. */
+:root{
+  --ink:#14201a; --muted:#5f6b64; --faint:#8b958f; --line:#e2e7e4;
+  --card:#ffffff; --bg:#f4f6f5; --paper:#ffffff;
+  --green:#0a7d4a; --green-ink:#065f37; --green-wash:#eaf6f0;
+  --red:#b4342b; --red-wash:#fdeceb; --amber:#8a5a12; --amber-wash:#fdf3e2;
+  --gold:#c9a227; --char:#11201a; --r:14px;
+}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-body{margin:0;background:var(--bg);color:var(--ink);
-  font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
-.wrap{max-width:680px;margin:0 auto;padding:0 16px 56px}
-.hdr{border-bottom:2.5px solid var(--green);padding:22px 0 14px;margin-bottom:8px;
-  display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
-.biz{font-size:21px;font-weight:800;letter-spacing:-.3px}
-.biz span{display:block;font-size:11px;font-weight:600;color:var(--muted);
-  letter-spacing:.07em;text-transform:uppercase;margin-top:4px}
-.meta{text-align:right;font-size:13px;color:var(--muted)}
+html,body{background:var(--bg)}
+body{margin:0;color:var(--ink);
+  font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  -webkit-text-size-adjust:100%}
+.sheet{max-width:720px;margin:0 auto;background:var(--paper);min-height:100vh;
+  box-shadow:0 1px 3px rgba(0,0,0,.07)}
+.wrap{padding:0 20px 60px}
+
+.brand{background:var(--char);color:#fff;padding:20px;display:flex;align-items:center;gap:14px}
+.brand img{width:56px;height:56px;border-radius:10px;object-fit:contain;background:#fff;
+  flex:0 0 auto;padding:3px}
+.brand .nm{font-size:20px;font-weight:800;letter-spacing:-.3px;line-height:1.2}
+.brand .kind{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--gold);margin-top:4px}
+.brand .no{margin-left:auto;text-align:right;font-size:12px;color:#c3cdc7;line-height:1.5}
+.brand .no b{display:block;font-size:15px;color:#fff;font-weight:700}
+
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);
+  border-radius:var(--r);overflow:hidden;margin:18px 0 4px}
+.facts div{padding:12px 14px;border-bottom:1px solid var(--line)}
+.facts div:nth-child(odd){border-right:1px solid var(--line)}
+.facts div:nth-last-child(-n+2){border-bottom:0}
+.facts span{display:block;font-size:11px;font-weight:700;letter-spacing:.07em;
+  text-transform:uppercase;color:var(--faint);margin-bottom:3px}
+.facts b{font-weight:650;font-size:15px}
+
+h2{font-size:12px;font-weight:800;color:var(--faint);text-transform:uppercase;
+  letter-spacing:.09em;margin:30px 0 10px;padding-bottom:7px;border-bottom:1px solid var(--line)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
   padding:16px;margin:14px 0}
-h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
-  letter-spacing:.08em;margin:28px 0 8px}
-.tally{display:flex;gap:10px;margin:16px 0 4px;flex-wrap:wrap}
-.tally div{flex:1;min-width:92px;border-radius:var(--r);padding:12px 14px;text-align:center}
-.tally b{display:block;font-size:26px;font-weight:800;line-height:1.1}
-.tally small{font-size:12px;font-weight:650;letter-spacing:.02em}
+
+.tally{display:flex;gap:10px;margin:18px 0 4px}
+.tally div{flex:1;border-radius:var(--r);padding:14px 10px;text-align:center}
+.tally b{display:block;font-size:28px;font-weight:800;line-height:1.1}
+.tally small{font-size:11.5px;font-weight:700;letter-spacing:.02em;display:block;margin-top:2px}
 .t-bad{background:var(--red-wash);color:var(--red)}
 .t-watch{background:var(--amber-wash);color:var(--amber)}
 .t-ok{background:var(--green-wash);color:var(--green-ink)}
+
 .find{border:1px solid var(--line);border-left-width:5px;border-radius:var(--r);
-  padding:14px 16px;margin:12px 0;background:var(--card)}
+  padding:14px 16px;margin:12px 0;background:var(--card);break-inside:avoid}
 .find.defect{border-left-color:var(--red)}
 .find.monitor{border-left-color:#c58b2a}
 .find.ok{border-left-color:var(--green)}
-.find .lab{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.find .lab{font-size:10.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase}
 .find.defect .lab{color:var(--red)}
 .find.monitor .lab{color:var(--amber)}
 .find.ok .lab{color:var(--green-ink)}
 .find .t{font-weight:750;font-size:17px;margin-top:4px}
 .find .st{font-size:13px;color:var(--muted);margin-top:2px}
 .find .n{margin-top:8px;white-space:pre-wrap}
-.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px;margin-top:12px}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}
 .shots img{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line)}
-.foot{color:var(--muted);font-size:13px;margin-top:28px;border-top:1px solid var(--line);padding-top:16px}
+
+.terms{font-size:13.5px;color:var(--muted)}
+.terms p{margin:0 0 10px}
+.terms b{color:var(--ink)}
+
+canvas{width:100%;height:180px;border:1px dashed var(--line);border-radius:12px;
+  background:#fcfdfc;display:block;touch-action:none}
+input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(--line);
+  border-radius:11px;background:#fff;color:var(--ink);margin:0 0 10px}
+.btn{display:block;width:100%;font:inherit;font-weight:700;padding:15px;border-radius:12px;
+  border:1px solid var(--green);background:var(--green);color:#fff;cursor:pointer;margin-top:10px;
+  text-align:center;text-decoration:none}
+.btn.sec{background:#fff;color:var(--ink);border-color:var(--line);font-weight:600}
+.signed{background:var(--green-wash);border:1px solid var(--green);border-radius:var(--r);padding:16px}
+.signed img{max-width:260px;display:block;margin:10px 0 4px}
+.foot{color:var(--muted);font-size:12.5px;margin-top:30px;border-top:1px solid var(--line);
+  padding-top:16px;line-height:1.6}
 .err{background:var(--red-wash);color:var(--red);border-radius:var(--r);padding:16px;margin:24px 0}
-@media (prefers-color-scheme:dark){
-  :root{--ink:#eef4f0;--muted:#95a39b;--line:#223029;--card:#131d18;--bg:#0d1511;
-        --green:#3fbb83;--green-ink:#3fbb83;--green-wash:#15291f;
-        --red:#e8827a;--red-wash:#33201e;--amber:#e8c37c;--amber-wash:#3a2d16}
+
+@media print{
+  @page{margin:14mm}
+  html,body{background:#fff}
+  .sheet{box-shadow:none;max-width:none}
+  .noprint{display:none !important}
+  .brand{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .tally div,.find{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 </style>
 </head>
 <body>
-<div class="wrap" id="root"><p style="color:#5f6b64;padding:28px 0">Loading your report…</p></div>
+<div class="sheet"><div id="root"><div class="wrap">
+  <p style="color:#5f6b64;padding:28px 0">Loading your report&hellip;</p>
+</div></div></div>
 <script src="config.js"></script>
 <script>
 (function () {
@@ -61,11 +109,20 @@ h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
   var share = new URLSearchParams(location.search).get('d') || '';
   var RANK = { defect: 0, monitor: 1, ok: 2 };
   var WORD = { defect: 'Needs attention', monitor: 'Keep an eye on it', ok: 'In good order' };
+  var LOGO = 'https://aioprochimney.com/images/logo.jpg';
+  var DOC = null;
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
     });
+  }
+
+  function day(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d)) return String(s).slice(0, 10);
+    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   }
 
   function rpc(fn, args) {
@@ -83,18 +140,25 @@ h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
     });
   }
 
-  if (!share) { root.innerHTML = '<div class="err">This link is incomplete.</div>'; return; }
+  if (!share) {
+    root.innerHTML = '<div class="wrap"><div class="err">This link is incomplete.</div></div>';
+    return;
+  }
 
   Promise.all([rpc('doc_public_get', { p_share: share }), rpc('doc_public_photos', { p_share: share })])
-    .then(function (r) { draw(r[0], r[1] || []); })
+    .then(function (r) { DOC = r[0]; draw(r[0], r[1] || []); })
     .catch(function (e) {
-      root.innerHTML = '<div class="err">We could not open this report.<br>' + esc(e.message) + '</div>';
+      root.innerHTML = '<div class="wrap"><div class="err">We could not open this report.<br>' +
+        esc(e.message) + '</div></div>';
     });
 
   function draw(doc, photos) {
     var b = doc.brand || {}, pl = doc.payload || {}, cust = pl.customer || {};
     var items = (pl.items || []).filter(function (i) { return i.verdict; });
-    items.sort(function (x, y) { return (RANK[x.verdict] ?? 3) - (RANK[y.verdict] ?? 3); });
+    items.sort(function (x, y) {
+      var a = RANK[x.verdict], c = RANK[y.verdict];
+      return (a == null ? 3 : a) - (c == null ? 3 : c);
+    });
 
     var byItem = {};
     photos.forEach(function (p) { (byItem[p.item] = byItem[p.item] || []).push(p.data); });
@@ -102,17 +166,20 @@ h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
     var n = { defect: 0, monitor: 0, ok: 0 };
     items.forEach(function (i) { if (n[i.verdict] != null) n[i.verdict]++; });
 
-    var h = '<div class="hdr"><div class="biz">' + esc(b.name || 'AIO Pro Chimney') +
-      '<span>Inspection report</span></div><div class="meta">' +
-      esc(b.phone || '') + (b.email ? '<br>' + esc(b.email) : '') +
-      (pl.no ? '<br>#' + esc(pl.no) : '') + '</div></div>';
+    var h = '<div class="brand">' +
+        '<img src="' + LOGO + '" alt="">' +
+        '<div><div class="nm">' + esc(b.name || 'AIO Pro Chimney') + '</div>' +
+        '<div class="kind">Chimney inspection report</div></div>' +
+        '<div class="no">' + (doc.number || pl.no ? '<b>#' + esc(doc.number || pl.no) + '</b>' : '') +
+          esc(day(pl.when || doc.created_at)) + '</div>' +
+      '</div><div class="wrap">';
 
-    if (cust.name || cust.address) {
-      h += '<div class="card"><div style="font-weight:750">' + esc(cust.name || '') + '</div>' +
-        '<div style="color:var(--muted);font-size:14px">' + esc(cust.address || '') + '</div>' +
-        (pl.when ? '<div style="color:var(--muted);font-size:14px">' +
-          esc(String(pl.when).slice(0, 10)) + '</div>' : '') + '</div>';
-    }
+    h += '<div class="facts">' +
+      '<div><span>Prepared for</span><b>' + esc(cust.name || '—') + '</b></div>' +
+      '<div><span>Date of visit</span><b>' + esc(day(pl.when || doc.created_at) || '—') + '</b></div>' +
+      '<div><span>Property</span><b>' + esc(cust.address || '—') + '</b></div>' +
+      '<div><span>Inspected by</span><b>' + esc(pl.by || b.name || 'AIO Pro Chimney') + '</b></div>' +
+      '</div>';
 
     h += '<div class="tally">' +
       '<div class="t-bad"><b>' + n.defect + '</b><small>need attention</small></div>' +
@@ -138,11 +205,109 @@ h2{font-size:13px;font-weight:800;color:var(--muted);text-transform:uppercase;
       });
     }
 
-    h += '<div class="foot">This report is what the technician saw on the day of the visit. ' +
-      'If anything here needs doing, call us and we will go through it with you.' +
-      (b.phone ? '<br><br>' + esc(b.name || '') + ' &middot; ' + esc(b.phone) : '') + '</div>';
+    h += '<h2>Terms and conditions</h2><div class="terms">' +
+      '<p><b>Code compliance.</b> Findings are reported against current fire and venting ' +
+        'practice. Where a system was built to an older standard, we say so rather than ' +
+        'condemn it, and we tell you what brings it up to date.</p>' +
+      '<p><b>Hidden conditions.</b> An inspection reports what can be seen and reached on ' +
+        'the day. Anything concealed behind masonry, framing or finishes can only be ' +
+        'assessed once it is opened up.</p>' +
+      '<p><b>Accidental damage.</b> Old masonry, crowns and clay tile can be fragile. We ' +
+        'work carefully, but we cannot guarantee that already-failing material will survive ' +
+        'being inspected or cleaned.</p>' +
+      '<p><b>Change orders.</b> Any work beyond what is written here is quoted and agreed ' +
+        'with you in writing before it starts.</p>' +
+      '</div>';
 
+    h += '<h2>Your acknowledgement</h2>' + signBlock(doc);
+
+    h += '<div class="noprint"><button class="btn sec" id="pdf">Save this report as a PDF</button></div>';
+
+    h += '<div class="foot"><b>All In One Pro LLC</b>, trading as ' + esc(b.name || 'AIO Pro Chimney') +
+      (b.phone ? ' &middot; ' + esc(b.phone) : '') +
+      (b.email ? ' &middot; ' + esc(b.email) : '') +
+      '<br>CSIA &amp; NCSG member. Fully insured.' +
+      '<br><br>This report records what the technician saw on the day of the visit. If anything ' +
+      'here needs doing, call us and we will go through it with you.</div>';
+
+    h += '</div>';
     root.innerHTML = h;
+
+    var pdf = document.getElementById('pdf');
+    if (pdf) pdf.addEventListener('click', function () { window.print(); });
+    wireSign();
+  }
+
+  function signBlock(doc) {
+    if (doc.signed_at) {
+      return '<div class="signed"><b>Signed by ' + esc(doc.signer_name || 'the customer') + '</b>' +
+        (doc.signature ? '<img src="' + esc(doc.signature) + '" alt="">' : '') +
+        '<div style="font-size:13px;color:var(--muted)">' + esc(day(doc.signed_at)) + '</div></div>';
+    }
+    return '<div class="card noprint" id="signbox">' +
+      '<div style="font-size:14px;color:var(--muted);margin-bottom:12px">' +
+        'Sign to confirm you have received and read this report. A signed copy is sent ' +
+        'straight back to us and kept on your file.</div>' +
+      '<input type="text" id="who" placeholder="Your full name" autocomplete="name">' +
+      '<canvas id="pad"></canvas>' +
+      '<button class="btn sec" id="clr" type="button">Clear signature</button>' +
+      '<button class="btn" id="go" type="button">Sign and send it back</button>' +
+      '<div id="msg" style="margin-top:10px;font-size:14px"></div>' +
+      '</div>';
+  }
+
+  function wireSign() {
+    var cv = document.getElementById('pad');
+    if (!cv) return;
+    var ctx = cv.getContext('2d'), drawing = false, used = false;
+
+    function size() {
+      var r = cv.getBoundingClientRect(), s = window.devicePixelRatio || 1;
+      cv.width = Math.round(r.width * s); cv.height = Math.round(r.height * s);
+      ctx.scale(s, s); ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+      ctx.lineJoin = 'round'; ctx.strokeStyle = '#14201a';
+    }
+    size();
+
+    function at(e) {
+      var r = cv.getBoundingClientRect();
+      var t = e.touches ? e.touches[0] : e;
+      return { x: t.clientX - r.left, y: t.clientY - r.top };
+    }
+    function down(e) { e.preventDefault(); drawing = true; used = true; var p = at(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
+    function move(e) { if (!drawing) return; e.preventDefault(); var p = at(e); ctx.lineTo(p.x, p.y); ctx.stroke(); }
+    function up() { drawing = false; }
+
+    cv.addEventListener('mousedown', down); cv.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    cv.addEventListener('touchstart', down, { passive: false });
+    cv.addEventListener('touchmove', move, { passive: false });
+    cv.addEventListener('touchend', up);
+
+    document.getElementById('clr').addEventListener('click', function () {
+      ctx.clearRect(0, 0, cv.width, cv.height); used = false;
+    });
+
+    document.getElementById('go').addEventListener('click', function () {
+      var msg = document.getElementById('msg');
+      var name = (document.getElementById('who').value || '').trim();
+      if (!name) { msg.style.color = '#b4342b'; msg.textContent = 'Please put your name in first.'; return; }
+      if (!used) { msg.style.color = '#b4342b'; msg.textContent = 'Please sign in the box.'; return; }
+      var btn = document.getElementById('go');
+      btn.disabled = true; btn.textContent = 'Sending…';
+      rpc('doc_public_sign', {
+        p_share: share, p_name: name, p_choices: [],
+        p_signature: cv.toDataURL('image/png')
+      }).then(function () {
+        DOC.signed_at = new Date().toISOString();
+        DOC.signer_name = name;
+        DOC.signature = cv.toDataURL('image/png');
+        document.getElementById('signbox').outerHTML = signBlock(DOC);
+      }).catch(function (e) {
+        btn.disabled = false; btn.textContent = 'Sign and send it back';
+        msg.style.color = '#b4342b'; msg.textContent = e.message;
+      });
+    });
   }
 })();
 </script>

@@ -327,6 +327,7 @@
     var c = jobCustomer();
     return { name: c.name, address: c.address, phone: c.phone, email: '',
              items: [{ what: '', price: '' }], paid: 0, sent: false,
+             method: '', rcptId: '', rcptShare: '',
              docId: '', number: '', share: '',
              job: (state.onJob || {}).id || null };
   }
@@ -384,10 +385,40 @@
       h += '<div class="card paid-card">' +
         '<div class="paid-tick">\u2713</div>' +
         '<div class="paid-big">Thank you</div>' +
-        '<div class="paid-sum">' + money(INV.paid) + ' paid on the card</div>' +
+        '<div class="paid-sum">' + money(INV.paid) + ' paid</div>' +
         '<div class="s">' + esc(INV.name || '') + (INV.address ? ' \u00b7 ' + esc(INV.address) : '') + '</div>' +
         (INV.sent ? '<div class="paid-sent">Receipt sent</div>' : '') +
         '</div>';
+
+      /* How he was paid goes on the receipt. Nothing chosen means cash. */
+      h += '<div class="hd">How he paid</div><div class="chips">';
+      PAY_WAYS.forEach(function (m) {
+        h += '<button class="chip' + ((INV.method || 'Cash') === m ? ' on' : '') +
+             '" data-act="iv-how" data-m="' + esc(m) + '">' + esc(m) + '</button>';
+      });
+      h += '</div>';
+
+      if (INV.rcptShare) {
+        var rl = rcptLink(INV.rcptShare);
+        var rmsg = receiptText(rl);
+        h += '<div class="card good-note"><b>Receipt ready</b>' +
+          '<div class="s">Your own receipt, with the work listed and how he paid.</div>' +
+          '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="' +
+            esc(rl) + '">Open the receipt</a></div></div>';
+        h += '<div class="actions">' +
+          (INV.phone ? '<a class="btn primary" data-act="iv-sent" href="sms:' + esc(tel(INV.phone)) +
+            '?&body=' + encodeURIComponent(rmsg) + '">Text it to him</a>' : '') +
+          (INV.email ? '<a class="btn" data-act="iv-sent" href="mailto:' + esc(INV.email) +
+            '?subject=' + encodeURIComponent('Your receipt from AIO Pro Chimney') +
+            '&body=' + encodeURIComponent(rmsg) + '">Email it</a>' : '') +
+          '<button class="btn" data-act="iv-close">Close the job</button>' +
+          '<button class="btn ghost" data-act="back">Back</button></div>';
+      } else {
+        h += '<div class="actions">' +
+          '<button class="btn primary" data-act="iv-receipt">Make the receipt</button>' +
+          '<button class="btn" data-act="iv-close">Close the job</button>' +
+          '<button class="btn ghost" data-act="back">Back</button></div>';
+      }
 
       /* The branded invoice is the company's own document, with its number
          and its letterhead. It goes out from Refael and from nobody else. */
@@ -398,64 +429,62 @@
             esc(INV.share) + '">Open the invoice</a></div>' : '') +
           '</div>';
       } else if (role() === 'owner') {
-        h += '<button class="btn" data-act="iv-issue">Issue the branded invoice</button>';
-      } else {
-        h += '<div class="card"><b>The branded invoice goes out from Refael.</b>' +
-          '<div class="s">The payment is recorded against this job. Refael issues the ' +
-          'invoice on the company letterhead - send the customer the receipt below.</div></div>';
+        h += '<button class="btn quiet" data-act="iv-issue">Issue the branded invoice</button>';
       }
-
-      h += '<div class="actions">' +
-        (INV.phone
-          ? '<a class="btn primary" data-act="iv-sent" href="sms:' + esc(tel(INV.phone)) + '?&body=' +
-              encodeURIComponent(receiptText()) + '">Send the receipt</a>'
-          : '<button class="btn primary" data-act="iv-needphone">Send the receipt</button>') +
-        '<button class="btn" data-act="iv-close">Close the job</button>' +
-        '<button class="btn ghost" data-act="back">Back</button></div>';
     } else {
       h += '<div class="actions">' +
         '<button class="btn primary" data-act="iv-charge">Take the card</button>' +
+        '<button class="btn" data-act="iv-paid-other">He paid another way</button>' +
         '<button class="btn ghost" data-act="back">Back</button></div>';
     }
     show(h);
   }
 
-  /* What the customer gets: what he paid for, what it cost, and who from.
-     Short enough to read on a lock screen. */
-  function receiptText() {
-    var lines = (INV.items || []).filter(function (i) { return i.what; })
-      .map(function (i) { return i.what + (Number(i.price) ? ' ' + money(i.price) : ''); });
-    return 'AIO Pro Chimney - receipt for ' + (INV.name || 'your chimney work') + '.\n' +
-           (lines.length ? lines.join('\n') + '\n' : '') +
-           'Paid ' + money(INV.paid) + ' on the card today. Thank you.';
+  var PAY_WAYS = ['Card (Square)', 'Zelle', 'Cash', 'Check'];
+
+  function rcptLink(share) {
+    return location.origin + location.pathname.replace(/[^/]*$/, '') +
+           'receipt.html?d=' + encodeURIComponent(share);
   }
 
-  /* Only the owner may put the company's name on an invoice. */
-  function invIssue() {
-    if (role() !== 'owner') { alert('A branded invoice goes out from Refael only.'); return; }
+  /* His own receipt, saved as a document so it has a number and a link, and
+     so it is on the customer's file afterwards. */
+  function invReceipt() {
     invRead();
+    if (!(INV.paid > 0)) { alert('Nothing has been paid yet.'); return; }
+    var btn = document.querySelector('[data-act="iv-receipt"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Preparing\u2026'; }
     var lines = (INV.items || []).filter(function (i) { return i.what || Number(i.price); })
       .map(function (i) { return { title: i.what, detail: '', price: Number(i.price) || 0 }; });
-    if (!lines.length) { alert('There is nothing on the invoice.'); return; }
-    var btn = document.querySelector('[data-act="iv-issue"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Issuing…'; }
     API.saveDoc({
-      id: INV.docId || '',
-      kind: 'invoice',
+      id: INV.rcptId || '',
+      kind: 'receipt',
       title: INV.name || '',
       payload: {
         customer: { name: INV.name, address: INV.address, phone: INV.phone, email: INV.email },
         options: lines,
-        paid: INV.paid || 0,
-        paidOn: new Date().toISOString().slice(0, 10)
+        paid: INV.paid,
+        method: INV.method || 'Cash',
+        paidOn: new Date().toISOString().slice(0, 10),
+        by: (state.me && state.me.name) || ''
       }
     }).then(function (r) {
-      INV.docId = r.id; INV.number = r.number || ''; INV.share = r.share_id || '';
+      INV.rcptId = r.id; INV.rcptShare = r.share_id;
+      WORK.rows = null;
       invScreen();
     }).catch(function (e) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Issue the branded invoice'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Make the receipt'; }
       alert(e.message);
     });
+  }
+
+  /* What the customer gets: what he paid for, what it cost, and who from.
+     Short enough to read on a lock screen. */
+  function receiptText(link) {
+    var first = String(INV.name || '').split(' ')[0];
+    return (first ? first + ', ' : '') +
+      'thank you \u2014 ' + money(INV.paid) + ' received. ' +
+      'Here is your receipt from AIO Pro Chimney: ' + link;
   }
 
   function invCharge() {
@@ -834,6 +863,7 @@
     if (SQ.from === 'invoice') {
       SQ.from = null;
       INV.paid = SQ.amount;
+      INV.method = 'Card (Square)';
       invScreen();
       return;
     }
@@ -2172,6 +2202,22 @@
     else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
     else if (a === 'iv-charge') invCharge();
     else if (a === 'iv-issue') invIssue();
+    else if (a === 'iv-receipt') invReceipt();
+    else if (a === 'iv-how') {
+      invRead();
+      INV.method = act.getAttribute('data-m');
+      INV.rcptId = ''; INV.rcptShare = '';   /* the receipt has to say the right thing */
+      invScreen();
+    }
+    else if (a === 'iv-paid-other') {
+      invRead();
+      var t = invTotal();
+      if (!(t > 0)) { alert('Put a price on it first.'); return; }
+      if (!INV.name) { alert('Whose payment is it?'); return; }
+      INV.paid = t;
+      INV.method = INV.method || 'Cash';
+      invScreen();
+    }
     else if (a === 'iv-sent') { INV.sent = true; setTimeout(invScreen, 600); }
     else if (a === 'iv-needphone') alert('Put his number in first and the receipt can go to him.');
     else if (a === 'iv-close') {
