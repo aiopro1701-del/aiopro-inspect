@@ -289,11 +289,17 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
   function title() {
     var pl = doc.payload || {};
     var t = String(pl.title || '').trim();
-    if (!t) {
-      var opts = pl.options || [];
-      t = opts.length === 1 ? String(opts[0].name || '').trim() : '';
+    var opts = pl.options || [];
+    /* "Option 1" is the builder's own placeholder, not a title. */
+    if (!t && opts.length === 1) {
+      var n = String(opts[0].name || '').trim();
+      if (!/^(option\s*\w?\d*|the work)$/i.test(n)) t = n;
+      if (!t) {
+        var its = (opts[0].items || []).filter(function (x) { return x && x.name; });
+        if (its.length === 1) t = String(its[0].name).trim();
+      }
     }
-    if (!t) return 'Your Estimate';
+    if (!t) return 'Chimney Estimate';
     return /estimate$/i.test(t) ? t : t + ' Estimate';
   }
 
@@ -317,9 +323,12 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
   function glanceHTML(opts, many) {
     if (!opts.length) return '';
     var h = '<div class="sec">At a glance</div><div class="gl">';
+    var one = title().replace(/\s*estimate$/i, '');
     opts.forEach(function (o, i) {
+      var nm = optName(o, i, many);
+      if (!many && nm === 'The work' && one && one !== 'Chimney') nm = one;
       h += '<div class="row"><div class="txt"><div class="nm">' +
-        esc(optName(o, i, many)) + '</div>' +
+        esc(nm) + '</div>' +
         (o.summary ? '<div class="sm">' + esc(o.summary) + '</div>' : '') +
         '</div><div class="amt">' + money(optTotal(o, i)) + '</div></div>';
     });
