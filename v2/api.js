@@ -59,6 +59,9 @@
     rpc: rpc,
 
     me: function () { return rpc('me', { p_key: deviceKey() }); },
+    /* This phone's own key, for the one call that does not go through rpc(): the
+       mailer, which lives outside Supabase. */
+    key: deviceKey,
 
     closings: function (from, to) {
       return rpc('closings_for', { p_key: deviceKey(), p_from: from || null, p_to: to || null });

@@ -1537,6 +1537,207 @@
     show(h);
   }
 
+
+  /* ---------- sending it, from the app ----------
+     The mailer is the one that already sends his estimates from his own
+     Gmail, so the customer sees the same from-address and the same signature
+     she has always seen. The app builds the PDF and the letter and hands
+     both over; nothing opens a mail app on his phone. */
+
+  var MAILER = 'https://script.google.com/macros/s/AKfycbwRYDiA9ImnwXmsWpFSf8CXZAJHGkGAsOFCiOhPtQg-plxSTcYqv5h6dSfzjO-9YzOF/exec';
+  var PDF_READY = null;
+
+  function pdfReady() {
+    if (PDF_READY) return PDF_READY;
+    PDF_READY = new Promise(function (ok, no) {
+      var b = (window.AIO_BUILD || '');
+      function one(src) {
+        return new Promise(function (y, n) {
+          var t = document.createElement('script');
+          t.src = src + (b ? '?v=' + b : '');
+          t.onload = y;
+          t.onerror = function () { n(new Error('could not load ' + src)); };
+          document.head.appendChild(t);
+        });
+      }
+      one('jspdf.js').then(function () { return one('pdf.js'); }).then(ok, no);
+    });
+    return PDF_READY;
+  }
+
+  function blobB64(blob) {
+    return new Promise(function (ok, no) {
+      var r = new FileReader();
+      r.onload = function () { ok(String(r.result).split(',')[1] || ''); };
+      r.onerror = function () { no(new Error('could not read the PDF')); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  function firstName(n) { return String(n || '').trim().split(/\s+/)[0] || 'there'; }
+
+  /* His letter, written the way he writes it. */
+  function estEmailHtml(d, url) {
+    var pl = d.payload || d, c = pl.customer || d.customer || {};
+    var opts = (pl.options || []).filter(function (o) {
+      return (o.items || []).some(function (it) { return it && (it.name || lnum(it.price)); });
+    });
+    var RUST = '#b3541e';
+    function money(n) { return '$' + (Number(n) || 0).toLocaleString('en-US'); }
+    function head(t) {
+      return '<p style="margin:18px 0 6px;font-size:13px;font-weight:bold;' +
+        'letter-spacing:1px;color:' + RUST + '">' + esc(t) + '</p>';
+    }
+    function rowTable(label, amount, bold) {
+      return '<table role="presentation" style="border-collapse:collapse;width:100%;' +
+        'max-width:520px;margin:4px 0 4px"><tr>' +
+        '<td style="padding:5px 0;border-bottom:1px solid #eee;' +
+          (bold ? 'font-weight:bold;' : '') + '">' + esc(label) + '</td>' +
+        '<td style="padding:5px 0 5px 12px;border-bottom:1px solid #eee;text-align:right;' +
+          'white-space:nowrap;' + (bold ? 'font-weight:bold;color:' + RUST + ';' : '') + '">' +
+          esc(amount) + '</td></tr></table>';
+    }
+    function bullets(list) {
+      if (!list.length) return '';
+      return '<ul style="margin:2px 0 12px 18px;padding:0;color:#44403c">' +
+        list.map(function (b) {
+          return '<li style="margin:3px 0">' + esc(b) + '</li>';
+        }).join('') + '</ul>';
+    }
+    function lines(t) {
+      t = String(t || '').trim();
+      if (!t) return [];
+      var parts = t.indexOf('\n') >= 0 ? t.split(/\n+/) : t.split(/;\s+|\.\s+(?=[A-Z0-9])/);
+      return parts.map(function (x) {
+        return x.replace(/^[\s·•\-–]+/, '').replace(/\.$/, '').trim();
+      }).filter(Boolean);
+    }
+
+    var h = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;' +
+      'line-height:1.5;color:#1c1917;max-width:580px">';
+    h += '<p style="margin:0 0 10px">Hello ' + esc(firstName(c.name)) + ',</p>';
+    h += '<p style="margin:0 0 10px">Thank you for having us out to ' +
+      esc(c.address || c.addr || 'your home') +
+      '. Your estimate is attached, with the photographs.</p>';
+
+    if (pl.found) h += head('WHAT WE FOUND') +
+      '<p style="margin:0 0 10px">' + esc(String(pl.found).trim()) + '</p>';
+
+    h += head('THE WORK');
+    var grand = 0;
+    opts.forEach(function (o) {
+      var t = legacyOptTotal(o, lnum(pl.tax));
+      grand += t;
+      if (opts.length > 1) {
+        h += '<p style="margin:12px 0 2px;font-weight:bold">' +
+          esc(o.name || 'Option') + '</p>';
+      }
+      (o.items || []).forEach(function (it) {
+        if (!it || (!it.name && !lnum(it.price))) return;
+        h += rowTable(it.name || 'The work',
+                      lnum(it.price) > 0 ? money(legacyOptTotal({ items: [it] }, 0)) : 'Included');
+        h += bullets(lines(it.desc));
+      });
+    });
+    h += rowTable('TOTAL', money(grand), true);
+
+    var notes = lines(pl.notes);
+    if (notes.length) h += head('GOOD TO KNOW') + bullets(notes);
+
+    h += head('TO MOVE FORWARD');
+    h += '<p style="margin:0 0 10px">Tap &quot;View estimate&quot; to see all of it with the ' +
+      'photos, then &quot;Sign&quot; — it takes a minute on your phone. Or call or text me ' +
+      'at (314) 379-2871 and we will get you on the schedule.</p>';
+    h += '<p style="margin:0 0 10px">Prices are valid for 30 days. Any question at all, just call.</p>';
+
+    h += '<div style="margin:22px 0 6px">' +
+      '<a href="' + esc(url) + '" style="display:inline-block;margin:0 8px 8px 0;padding:13px 22px;' +
+        'border-radius:8px;font-weight:bold;text-decoration:none;font-family:Arial,sans-serif;' +
+        'font-size:15px;background:#ffffff;color:' + RUST + ';border:2px solid ' + RUST + '">View estimate</a>' +
+      '<a href="' + esc(url) + '&amp;step=sign" style="display:inline-block;margin:0 8px 8px 0;' +
+        'padding:13px 22px;border-radius:8px;font-weight:bold;text-decoration:none;' +
+        'font-family:Arial,sans-serif;font-size:15px;background:' + RUST + ';color:#ffffff;' +
+        'border:2px solid ' + RUST + '">Sign estimate</a></div>';
+
+    h += '<p style="margin:22px 0 0;color:#57534e;font-size:13px;line-height:1.5">Respectfully,<br>' +
+      '<b style="color:#1c1917;font-size:15px">Refael Maman</b><br>' +
+      'Owner · AIOPRO LLC (AIO Pro Chimney)<br>' +
+      '(314) 379-2871 · Aiopro1701@gmail.com · aioprochimney.com<br>' +
+      '1505 North and South Rd, St. Louis, MO 63130<br>' +
+      'Licensed General Contractor · Insured · CSIA Member · NCSG Member · BBB Accredited</p>';
+    h += '</div>';
+    return h;
+  }
+
+  function estSubject(d) {
+    var pl = d.payload || d, c = pl.customer || d.customer || {};
+    var t = String(pl.title || '').trim();
+    var where = String(c.address || c.addr || '').split(',')[0];
+    return (t ? (/estimate/i.test(t) ? t : t + ' Estimate') : 'Your Estimate') +
+      (where ? ' — ' + where : '') +
+      (d.number ? ' (Estimate No. ' + d.number + ')' : '');
+  }
+
+  /* The whole send, in one tap: build the file, write the letter, hand both
+     to the mailer. */
+  function estSendEmail(d) {
+    var box = document.getElementById('e_to');
+    var to = box ? (box.value || '').trim() : '';
+    var note = document.getElementById('e_mailmsg');
+    var btn = document.querySelector('[data-act="est-email"]');
+    function fail(m) {
+      if (note) note.innerHTML = '<span class="ainote bad">' + esc(m) + '</span>';
+      if (btn) { btn.disabled = false; btn.textContent = 'Send the email'; }
+    }
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)) return fail('Put one valid email address in.');
+    if (btn) { btn.disabled = true; btn.textContent = 'Building the PDF…'; }
+    if (note) note.innerHTML = '';
+
+    var pl = d.payload || {};
+    pdfReady().then(function () {
+      if (btn) btn.textContent = 'Building the PDF…';
+      return API.docPhotos(d.id).catch(function () { return []; });
+    }).then(function (rows) {
+      var shots = (rows || []).map(function (r) { return { src: r.data, cap: r.item || '' }; });
+      var e = {
+        no: d.number || '', title: pl.title || '',
+        customer: pl.customer || d.customer || {},
+        found: pl.found || '', notes: pl.notes || '', tax: pl.tax || '',
+        options: pl.options || [],
+        preparedBy: pl.preparedBy || '',
+        visitDate: pl.visitDate || pl.date || ''
+      };
+      var out = window.AIOPDF.estimate(e, shots);
+      if (btn) btn.textContent = 'Sending…';
+      return blobB64(out.blob).then(function (b64) { return { out: out, b64: b64 }; });
+    }).then(function (r) {
+      var url = estLink(d);
+      return fetch(MAILER, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'send',
+          key: API.key(),
+          id: d.share_id,
+          kind: 'estimate',
+          base: location.origin + location.pathname.replace(/[^/]*$/, ''),
+          to: to,
+          subject: estSubject(d),
+          message: '',
+          html: estEmailHtml(d, url),
+          pdf: r.b64,
+          pdfName: r.out.fn
+        })
+      }).then(function (res) { return res.json(); });
+    }).then(function (j) {
+      if (!j || !j.ok) throw new Error((j && j.error) || 'the mailer did not answer');
+      if (btn) { btn.disabled = true; btn.textContent = 'Sent ✓'; }
+      if (note) note.innerHTML = '<span class="ainote">Sent to ' + esc(to) + ', with the PDF attached.</span>';
+    }).catch(function (e2) {
+      fail('Not sent: ' + ((e2 && e2.message) || e2));
+    });
+  }
+
   function estSendSheet(d) {
     titleEl.textContent = 'Send it';
     var url = estLink(d);
@@ -1552,9 +1753,17 @@
         '<div style="height:14px"></div>' +
         '<label class="f"><span>What he gets</span><textarea id="e_msg" rows="4">' + esc(msg) + '</textarea></label>' +
       '</div>' +
+      (isReport ? '' :
+        '<div class="card"><label class="f"><span>Email it to</span>' +
+          '<input id="e_to" type="email" inputmode="email" autocapitalize="off" ' +
+            'autocorrect="off" value="' + esc(c.email || '') + '"></label>' +
+          '<button class="btn primary" data-act="est-email">Send the email</button>' +
+          '<div class="ainote" id="e_mailmsg">The PDF is built here and goes out from your ' +
+            'own Gmail, in your format. Nothing opens on your phone.</div>' +
+        '</div>') +
       '<div class="actions">' +
         (c.phone ? '<a class="btn primary" data-act="est-mark" href="sms:' + esc(tel(c.phone)) + '?&body=' + encodeURIComponent(msg) + '">Text it to him</a>' : '') +
-        (c.email ? '<a class="btn" data-act="est-mark" href="mailto:' + esc(c.email) + '?subject=' + encodeURIComponent((isReport ? 'Your chimney report ' : 'Your estimate ') + (d.number || '')) + '&body=' + encodeURIComponent(msg) + '">Email it</a>' : '') +
+        '<button class="btn" data-act="est-copy">Copy the link</button>' +
         '<button class="btn" data-act="est-copy">Copy the link</button>' +
         '<a class="btn quiet" href="' + esc(url) + '" target="_blank" rel="noopener">See what he sees</a>' +
         '<button class="btn ghost" data-act="est-list">Done</button>' +
@@ -2521,6 +2730,7 @@
     else if (a === 'est-save') estSave();
     else if (a === 'est-send') estSave(function (d) { estSendSheet(d); });
     else if (a === 'est-send-doc') estSendSheet(state.sendingDoc);
+    else if (a === 'est-email') estSendEmail(state.sendingDoc);
     else if (a === 'est-copy') {
       var link = estLink(state.sendingDoc || estDraft);
       var done = function () { act.textContent = 'Copied'; setTimeout(function () { act.textContent = 'Copy the link'; }, 1600); };
