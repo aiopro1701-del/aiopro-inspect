@@ -408,15 +408,19 @@
         var rl = rcptLink(INV.rcptShare);
         var rmsg = receiptText(rl);
         h += '<div class="card good-note"><b>Receipt ready</b>' +
-          '<div class="s">Your own receipt, with the work listed and how he paid.</div>' +
+          '<div class="s">' + (INV.rcptSent
+            ? 'Emailed to ' + esc(INV.email) + ' automatically.'
+            : (INV.rcptErr
+               ? 'The email did not go: ' + esc(INV.rcptErr)
+               : (INV.email ? 'Sending it to ' + esc(INV.email) + '\u2026'
+                            : 'No email on file \u2014 text him the link below.'))) + '</div>' +
           '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="' +
             esc(rl) + '">Open the receipt</a></div></div>';
         h += '<div class="actions">' +
           (INV.phone ? '<a class="btn primary" data-act="iv-sent" href="sms:' + esc(tel(INV.phone)) +
             '?&body=' + encodeURIComponent(rmsg) + '">Text it to him</a>' : '') +
-          (INV.email ? '<a class="btn" data-act="iv-sent" href="mailto:' + esc(INV.email) +
-            '?subject=' + encodeURIComponent('Your receipt from AIO Pro Chimney') +
-            '&body=' + encodeURIComponent(rmsg) + '">Email it</a>' : '') +
+          (INV.email && !INV.rcptSent
+            ? '<button class="btn" data-act="iv-remail">Send the email again</button>' : '') +
           '<button class="btn" data-act="iv-close">Close the job</button>' +
           '<button class="btn ghost" data-act="back">Back</button></div>';
       } else {
@@ -477,10 +481,71 @@
     }).then(function (r) {
       INV.rcptId = r.id; INV.rcptShare = r.share_id;
       WORK.rows = null;
+      rcptAutoSend(r.share_id);
       invScreen();
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = 'Make the receipt'; }
       alert(e.message);
+    });
+  }
+
+
+  /* The receipt goes out by itself. He takes the money, and the customer has
+     the receipt in her inbox before he is back in the van — nobody has to
+     remember to press anything. */
+  function rcptEmailHtml(link) {
+    var RUST = '#b3541e';
+    function m(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+    var rows = (INV.items || []).filter(function (i) { return i.what || Number(i.price); });
+    var h = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;' +
+      'color:#1c1917;max-width:580px">';
+    h += '<p style="margin:0 0 10px">Hello ' + esc(firstName(INV.name)) + ',</p>';
+    h += '<p style="margin:0 0 10px">Thank you — your payment of <b>' + esc(m(INV.paid)) +
+      '</b> has been received' + (INV.method ? ' by ' + esc(INV.method) : '') +
+      '. Your receipt is attached below and you can open it any time.</p>';
+    h += '<p style="margin:18px 0 6px;font-size:13px;font-weight:bold;letter-spacing:1px;color:' +
+      RUST + '">WHAT YOU PAID FOR</p>';
+    h += '<table role="presentation" style="border-collapse:collapse;width:100%;max-width:520px">';
+    rows.forEach(function (it) {
+      h += '<tr><td style="padding:5px 0;border-bottom:1px solid #eee">' + esc(it.what || 'Chimney work') +
+        '</td><td style="padding:5px 0 5px 12px;border-bottom:1px solid #eee;text-align:right;' +
+        'white-space:nowrap">' + esc(m(it.price)) + '</td></tr>';
+    });
+    h += '<tr><td style="padding:7px 0;font-weight:bold">TOTAL PAID</td>' +
+      '<td style="padding:7px 0 7px 12px;text-align:right;font-weight:bold;color:' + RUST + '">' +
+      esc(m(INV.paid)) + '</td></tr></table>';
+    h += '<div style="margin:22px 0 6px"><a href="' + esc(link) + '" style="display:inline-block;' +
+      'padding:13px 22px;border-radius:8px;font-weight:bold;text-decoration:none;' +
+      'font-family:Arial,sans-serif;font-size:15px;background:' + RUST + ';color:#ffffff;' +
+      'border:2px solid ' + RUST + '">View your receipt</a></div>';
+    h += '<p style="margin:22px 0 0;color:#57534e;font-size:13px;line-height:1.5">Respectfully,<br>' +
+      '<b style="color:#1c1917;font-size:15px">Refael Maman</b><br>' +
+      'Owner · AIOPRO LLC (AIO Pro Chimney)<br>' +
+      '(314) 379-2871 · Aiopro1701@gmail.com · aioprochimney.com<br>' +
+      'Licensed General Contractor · Insured · CSIA Member · NCSG Member · BBB Accredited</p>';
+    return h + '</div>';
+  }
+
+  function rcptAutoSend(share) {
+    var to = String(INV.email || '').trim();
+    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to) || !share) return;
+    var link = rcptLink(share);
+    fetch(MAILER, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'send', key: API.key(), id: share, kind: 'receipt',
+        base: location.origin + location.pathname.replace(/[^/]*$/, ''),
+        to: to,
+        subject: 'Your receipt from AIO Pro Chimney',
+        message: '', html: rcptEmailHtml(link), noPdf: true
+      })
+    }).then(function (r) { return r.json(); }).then(function (j) {
+      INV.rcptSent = !!(j && j.ok);
+      INV.rcptErr = (j && j.ok) ? '' : ((j && j.error) || 'the mailer did not answer');
+      if (state.tab === 'pay') invScreen();
+    }).catch(function (e) {
+      INV.rcptErr = e.message;
     });
   }
 
@@ -2731,6 +2796,7 @@
     else if (a === 'est-send') estSave(function (d) { estSendSheet(d); });
     else if (a === 'est-send-doc') estSendSheet(state.sendingDoc);
     else if (a === 'est-email') estSendEmail(state.sendingDoc);
+    else if (a === 'iv-remail') { INV.rcptErr = ''; rcptAutoSend(INV.rcptShare); invScreen(); }
     else if (a === 'est-copy') {
       var link = estLink(state.sendingDoc || estDraft);
       var done = function () { act.textContent = 'Copied'; setTimeout(function () { act.textContent = 'Copy the link'; }, 1600); };

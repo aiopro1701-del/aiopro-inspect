@@ -476,7 +476,8 @@
     }
 
     var first = String(cu.name || 'Customer').trim().split(/\s+/)[0].replace(/[^\w-]+/g, '') || 'Customer';
-    var fn = company.replace(/[^\w]+/g, '-') + '-Estimate-' + first + '-' + (e.no || '') + '.pdf';
+    var fn = company.replace(/[^\w]+/g, '-') + '-Estimate-' + first +
+             (e.no ? '-' + e.no : '') + '.pdf';
     return { fn: fn, blob: doc.output('blob'), pages: pages };
   }
 
