@@ -332,10 +332,41 @@
              job: (state.onJob || {}).id || null };
   }
 
-  function invTotal() {
+
+  /* Square's cut, worked out so that what lands in his account is exactly the
+     price of the work. Adding 2.9% of the job is not enough: Square takes its
+     percentage of the LARGER amount too, so the figure is grossed up. On a
+     $100 job that is $3.30, not $3.20, and he is not nine cents short.
+
+     Only ever added when he chooses it. A surcharge on a debit card is against
+     the card network rules, and a payment link cannot tell which card is
+     coming, so this is never automatic. */
+  var FEE_STORE = 'aio2.fee';
+  var FEE = (function () {
+    var d = { on: false, pct: 2.9, flat: 0.30 };
+    try {
+      var r = JSON.parse(localStorage.getItem(FEE_STORE) || 'null');
+      if (r) { d.pct = Number(r.pct) || d.pct; d.flat = Number(r.flat) || d.flat; }
+    } catch (e) {}
+    return d;
+  })();
+  function feeSave() {
+    try { localStorage.setItem(FEE_STORE, JSON.stringify({ pct: FEE.pct, flat: FEE.flat })); } catch (e) {}
+  }
+  function feeOn(base) {
+    var p = Number(FEE.pct) / 100, f = Number(FEE.flat);
+    if (!(base > 0) || p <= 0 || p >= 1) return 0;
+    return Math.round(((base + f) / (1 - p) - base) * 100) / 100;
+  }
+  function invWork() {
     var t = 0;
     (INV.items || []).forEach(function (i) { t += Number(i.price) || 0; });
     return Math.round(t * 100) / 100;
+  }
+
+  function invTotal() {
+    var w = invWork();
+    return Math.round((w + (FEE.on ? feeOn(w) : 0)) * 100) / 100;
   }
 
   function invRead() {
@@ -385,6 +416,17 @@
       '<button class="btn" data-act="iv-pick">Pick from your price list</button>' +
       '<button class="btn quiet" data-act="iv-add">Write a line</button>' +
       '</div>';
+    var work = invWork(), fee = FEE.on ? feeOn(work) : 0;
+    h += '<label class="check feeline">' +
+      '<input type="checkbox" data-act="iv-fee"' + (FEE.on ? ' checked' : '') + '>' +
+      '<div><div style="font-weight:700">Add the card processing to the total</div>' +
+      '<div class="b">' + esc(FEE.pct) + '% + ' + money(FEE.flat) +
+        ' \u2014 what Square takes, so you keep the full price. ' +
+        'Card only; never add it to a debit card.</div></div></label>';
+    if (FEE.on && work > 0) {
+      h += '<div class="esttotal quiet"><span>The work</span><b>' + money(work) + '</b></div>';
+      h += '<div class="esttotal quiet"><span>Card processing</span><b>' + money(fee) + '</b></div>';
+    }
     h += '<div class="esttotal"><span>Total</span><b id="iv_total">' + money(invTotal()) + '</b></div>';
 
     if (INV.paid) {
@@ -466,6 +508,10 @@
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing\u2026'; }
     var lines = (INV.items || []).filter(function (i) { return i.what || Number(i.price); })
       .map(function (i) { return { title: i.what, detail: i.desc || '', price: Number(i.price) || 0 }; });
+    if (FEE.on) {
+      var fw = invWork(), ff = feeOn(fw);
+      if (ff > 0) lines.push({ title: 'Card processing', detail: '', price: ff });
+    }
     API.saveDoc({
       id: INV.rcptId || '',
       kind: 'receipt',
@@ -2797,6 +2843,7 @@
     else if (a === 'est-send-doc') estSendSheet(state.sendingDoc);
     else if (a === 'est-email') estSendEmail(state.sendingDoc);
     else if (a === 'iv-remail') { INV.rcptErr = ''; rcptAutoSend(INV.rcptShare); invScreen(); }
+    else if (a === 'iv-fee') { invRead(); FEE.on = !FEE.on; invScreen(); }
     else if (a === 'est-copy') {
       var link = estLink(state.sendingDoc || estDraft);
       var done = function () { act.textContent = 'Copied'; setTimeout(function () { act.textContent = 'Copy the link'; }, 1600); };

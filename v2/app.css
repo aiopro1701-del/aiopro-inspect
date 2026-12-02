@@ -456,3 +456,8 @@ button.lnk{background:none;border:0;cursor:pointer}
   margin-bottom:12px}
 .aiscroll .f textarea,.aiscroll .f input{width:100%}
 #aiitem .btn.primary{flex:0 0 auto;margin:0}
+
+/* Square's cut, shown as its own line so nothing is hidden from the customer. */
+.feeline{margin:10px 0 2px}
+.esttotal.quiet{font-size:15px;color:var(--muted);font-weight:500;padding:4px 2px}
+.esttotal.quiet b{font-weight:600;color:var(--muted)}
