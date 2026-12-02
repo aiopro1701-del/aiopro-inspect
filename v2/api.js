@@ -135,6 +135,7 @@
     },
     /* The writing help. The key lives on the server, never in his phone. */
     ai: function (task, text, extra) {
+      var cfg = global.CONFIG;
       var body = { key: deviceKey(), task: task, text: text || '' };
       Object.keys(extra || {}).forEach(function (k) { body[k] = extra[k]; });
       return fetch(cfg.url + '/functions/v1/ai', {
