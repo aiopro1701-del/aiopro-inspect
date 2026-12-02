@@ -128,6 +128,7 @@ tr.tot td{border-bottom:0;border-top:2px solid var(--ink);padding-top:14px;
   });
 
   function draw(doc) {
+    if (window.docNo) doc.number = window.docNo('receipt', doc.number);
     var b = doc.brand || {}, pl = doc.payload || {}, c = pl.customer || {};
     var lines = (pl.options || pl.items || []).map(function (o) {
       return { what: o.title || o.what || o.name || '',

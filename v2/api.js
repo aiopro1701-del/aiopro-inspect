@@ -51,6 +51,19 @@
                             p_from: from || null, p_to: to || null });
   }
 
+  /* Put the right prefix on a paper's number the moment it arrives, so no
+     screen ever shows an inspection or a receipt as EST-. */
+  function fixNo(d, kind) {
+    if (d && typeof d === 'object' && d.number && global.docNo) {
+      d.number = global.docNo(kind || d.kind, d.number);
+    }
+    return d;
+  }
+  function fixRows(rows) {
+    if (Array.isArray(rows)) rows.forEach(function (d) { fixNo(d); });
+    return rows;
+  }
+
   var API = {
     deviceKey: deviceKey,
     asPerson: asPerson,
@@ -118,17 +131,18 @@
 
     docs: function (q) {
       if (asPerson()) return viewAs('docs').then(function (rows) {
+        fixRows(rows);
         if (!q) return rows;
         var n = String(q).toLowerCase();
         return (rows || []).filter(function (d) {
           return [d.customer, d.address, d.number].join(' ').toLowerCase().indexOf(n) >= 0;
         });
       });
-      return rpc('docs_for', { p_key: deviceKey(), p_q: q || null });
+      return rpc('docs_for', { p_key: deviceKey(), p_q: q || null }).then(fixRows);
     },
     work: function (q) {
-      if (asPerson()) return viewAs('docs');
-      return rpc('work', { p_key: deviceKey(), p_q: q || null, p_limit: 600 });
+      if (asPerson()) return viewAs('docs').then(fixRows);
+      return rpc('work', { p_key: deviceKey(), p_q: q || null, p_limit: 600 }).then(fixRows);
     },
     catalog: function (q) {
       return rpc('catalog', { p_key: deviceKey(), p_q: q || null, p_limit: 300 });
@@ -158,8 +172,13 @@
     saveDocPhotos: function (id, photos) {
       return rpc('doc_photos_put', { p_key: deviceKey(), p_doc: id, p_photos: photos || [] });
     },
-    doc: function (id) { return rpc('doc_get', { p_key: deviceKey(), p_id: id }); },
-    saveDoc: function (doc) { return rpc('doc_put', { p_key: deviceKey(), p_doc: doc }); },
+    doc: function (id) {
+      return rpc('doc_get', { p_key: deviceKey(), p_id: id }).then(function (d) { return fixNo(d); });
+    },
+    saveDoc: function (doc) {
+      return rpc('doc_put', { p_key: deviceKey(), p_doc: doc })
+        .then(function (r) { return fixNo(r, (r && r.kind) || (doc && doc.kind)); });
+    },
     docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },
 
     reviewQueue: function () { return rpc('review_queue', { p_key: deviceKey() }); },

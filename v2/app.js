@@ -334,16 +334,18 @@
 
 
   /* Square's cut, worked out so that what lands in his account is exactly the
-     price of the work. Adding 2.9% of the job is not enough: Square takes its
+     price of the work. Adding 3.3% of the job is not enough: Square takes its
      percentage of the LARGER amount too, so the figure is grossed up. On a
-     $100 job that is $3.30, not $3.20, and he is not nine cents short.
+     $100 job that is $3.72, not $3.60, and he is not twelve cents short.
+     The rate is the Square Free plan's: 3.3% + 30c on a payment link.
 
      Only ever added when he chooses it. A surcharge on a debit card is against
      the card network rules, and a payment link cannot tell which card is
      coming, so this is never automatic. */
-  var FEE_STORE = 'aio2.fee';
+  var FEE_STORE = 'aio2.fee2';     /* a new name, so a phone still holding the old 2.9% lets go of it */
   var FEE = (function () {
-    var d = { on: false, pct: 2.9, flat: 0.30 };
+    var d = { on: false, pct: 3.3, flat: 0.30 };
+    try { localStorage.removeItem('aio2.fee'); } catch (e) {}
     try {
       var r = JSON.parse(localStorage.getItem(FEE_STORE) || 'null');
       if (r) { d.pct = Number(r.pct) || d.pct; d.flat = Number(r.flat) || d.flat; }
@@ -2015,9 +2017,367 @@
   }
 
   /* ---------- his phone ----------
-     A keypad first, because half of this job is ringing people, and under it
-     every conversation he is running with a customer. */
+     Three pages, laid out the way the phone in his pocket lays them out: the
+     people, the calls, the messages.
+
+     The people are not a list anybody keeps. A customer is on it because this
+     man closed a job for him, and for no other reason - the closing puts him
+     there. One person is one line, however many jobs and however many spellings
+     of his name there have been: the phone number, stripped to its digits, is
+     what decides that two lines are the same man. */
   var DIAL = '';
+  var PH = { tab: 'msgs', q: '', cq: '', pad: false, src: null, contacts: null, busy: false,
+             names: {}, threads: null, thread: null, who: '', card: null, compose: false,
+             drafts: {}, sched: [], schedSrv: null, callsSrv: null, srvCalls: [] };
+
+  function phDigits(p) {
+    var d = String(p || '').replace(/\D/g, '');
+    if (d.length === 11 && d.charAt(0) === '1') d = d.slice(1);
+    return d.length >= 7 ? d : '';
+  }
+  function phE164(p) {
+    var d = phDigits(p);
+    if (!d) return '';
+    return d.length === 10 ? '+1' + d : '+' + String(p).replace(/\D/g, '');
+  }
+  function phPretty(p) {
+    var d = phDigits(p);
+    if (d.length === 10) return '(' + d.slice(0, 3) + ') ' + d.slice(3, 6) + '-' + d.slice(6);
+    return String(p || '');
+  }
+  function phMe() { return window.AS_PERSON || (state.me && state.me.person_id) || ''; }
+  function phName(p) { return PH.names[phDigits(p)] || ''; }
+  function phKnow(p, name) {
+    var d = phDigits(p);
+    if (d && name && !/^[+\d\s().-]+$/.test(name)) PH.names[d] = name;
+  }
+
+  var PH_HUES = ['#0a7d4a', '#2f6fb0', '#a8761f', '#8a4fa3', '#b4553a', '#3d8a8a'];
+  function phAvatar(name, phone, big) {
+    var s = String(name || phone || ''), h = 0, i;
+    for (i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 997;
+    var named = name && !/^[+\d\s().-]+$/.test(name);
+    var m = named ? /[A-Za-z0-9֐-׿]/.exec(name) : null;
+    return '<span class="av' + (big ? ' big' : '') + '" style="background:' + PH_HUES[h % PH_HUES.length] + '">' +
+      (m ? esc(m[0].toUpperCase()) : '#') + '</span>';
+  }
+
+  function clock(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  function dayName(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var a = new Date(); a.setHours(0, 0, 0, 0);
+    var b = new Date(d.getTime()); b.setHours(0, 0, 0, 0);
+    var n = Math.round((a.getTime() - b.getTime()) / 86400000);
+    if (n === 0) return 'Today';
+    if (n === 1) return 'Yesterday';
+    if (n === -1) return 'Tomorrow';
+    return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+  function whenFull(iso) { return dayName(iso) + ', ' + clock(iso); }
+
+  var IC_SEND = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3 10l12 2-12 2z"/></svg>';
+  var IC_CLOCK = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5.2l3.4 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  var IC_CALL = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25c1.1.37 2.3.57 3.6.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.3.2 2.5.57 3.6a1 1 0 0 1-.25 1z"/></svg>';
+  var IC_MSG = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 1-2z"/></svg>';
+
+  function phTabs() {
+    var t = [['contacts', 'Contacts'], ['calls', 'Calls'], ['msgs', 'Messages']];
+    return '<div class="seg3">' + t.map(function (x) {
+      return '<button data-act="ph-tab" data-k="' + x[0] + '"' + (PH.tab === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function phNotLive() {
+    return '<div class="card warn-note"><b>The phone is not live yet.</b>' +
+      '<div class="s">Do not use this screen for customers yet. Keep calling and texting from your own phone ' +
+      'until the business number is switched on.</div></div>';
+  }
+  function phOn(what) {
+    return state.tab === 'inbox' && PH.tab === what && !PH.thread && !PH.card && !PH.compose;
+  }
+
+  function inboxScreen() {
+    if (PH.thread) { threadScreen(PH.thread, PH.who); return; }
+    if (PH.card) { contactScreen(PH.card); return; }
+    if (PH.compose) { composeScreen(); return; }
+    titleEl.textContent = 'My phone';
+    if (PH.tab === 'contacts') contactsPage();
+    else if (PH.tab === 'calls') callsPage();
+    else msgsPage();
+  }
+
+  /* ----- the people ----- */
+
+  /* A customer's number is not on the closing, it is on his file. It is looked
+     up once and kept on this phone, so the list opens at once the next time. */
+  var CPH_STORE = 'aio2.cphone';
+  function cphLoad() {
+    try { return JSON.parse(localStorage.getItem(CPH_STORE) || '{}') || {}; } catch (e) { return {}; }
+  }
+  function cphSave(m) { try { localStorage.setItem(CPH_STORE, JSON.stringify(m)); } catch (e) {} }
+
+  function sameWords(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9֐-׿]+/g, ' ').trim(); }
+
+  function contactsBuild(rows, threads) {
+    var me = phMe(), office = isOffice(), cache = cphLoad(), by = {}, list = [];
+    (rows || []).forEach(function (c) {
+      /* closed means sold: paid in full, or a deposit taken. A cancelled job
+         or an estimate nobody took is not his customer. */
+      if (c.status !== 'paid' && c.status !== 'deposit') return;
+      /* and it has to be his own closing - never another man's customer */
+      if (!office && me && c.tech_id && c.tech_id !== me) return;
+      var name = String(c.customer || '').trim(), addr = String(c.address || '').trim();
+      if (!name && !addr) return;
+      var key = c.customer_id ? 'c:' + c.customer_id : 'n:' + sameWords(name) + '|' + sameWords(addr);
+      var e = by[key];
+      if (!e) {
+        e = by[key] = { key: key, id: c.customer_id || '', name: name, address: addr, phone: '', last: '', jobs: 0 };
+        list.push(e);
+      }
+      e.jobs++;
+      if (String(c.day || '') >= e.last) {
+        e.last = String(c.day || e.last);
+        if (name) e.name = name;
+        if (addr) e.address = addr;
+      }
+    });
+    var tp = {};
+    (threads || []).forEach(function (t) {
+      if (t.customer_id && t.phone) tp[t.customer_id] = t.phone;
+      phKnow(t.phone, t.name);
+    });
+    list.forEach(function (e) {
+      if (!e.id) return;
+      var k = cache[e.id];
+      e.phone = (k && k.p) || tp[e.id] || '';
+    });
+    return contactsMerge(list);
+  }
+
+  function contactsMerge(list) {
+    function fold(k, e) {
+      k.jobs += e.jobs;
+      if (e.last > k.last) { k.last = e.last; k.name = e.name || k.name; k.address = e.address || k.address; }
+      if (!k.id) k.id = e.id;
+      if (!k.phone) k.phone = e.phone;
+      if (!k.address) k.address = e.address;
+    }
+    /* first by number: the same digits are the same man */
+    var seen = {}, out = [];
+    list.forEach(function (e) {
+      var d = phDigits(e.phone);
+      if (!d) { out.push(e); return; }
+      if (seen[d]) { fold(seen[d], e); return; }
+      seen[d] = e; out.push(e);
+    });
+    /* then the closings that never had a file behind them: the same name at
+       the same address is the same man too */
+    var named = {}, fin = [];
+    out.forEach(function (e) {
+      var n = sameWords(e.name);
+      if (!n) { fin.push(e); return; }
+      var twins = named[n] || (named[n] = []), hit = null, a = sameWords(e.address), i;
+      for (i = 0; i < twins.length; i++) {
+        var b = sameWords(twins[i].address);
+        var bothNumbered = phDigits(e.phone) && phDigits(twins[i].phone);
+        if (!bothNumbered && (!a || !b || a === b)) { hit = twins[i]; break; }
+      }
+      if (hit) { fold(hit, e); return; }
+      twins.push(e); fin.push(e);
+    });
+    fin.forEach(function (e) { phKnow(e.phone, e.name); });
+    fin.sort(function (x, y) {
+      return sameWords(x.name || x.address).localeCompare(sameWords(y.name || y.address));
+    });
+    return fin;
+  }
+
+  function contactsHydrate(list, done) {
+    var cache = cphLoad(), now = Date.now(), DAY = 86400000;
+    var need = list.filter(function (e) {
+      var k = e.id && cache[e.id];
+      if (!e.id) return false;
+      if (!k) return true;
+      return now - k.t > (k.p ? 30 * DAY : DAY);
+    });
+    if (!need.length) { done(false); return; }
+    var i = 0, live = 0, changed = false;
+    function next() {
+      if (i >= need.length) { if (!live) { cphSave(cache); done(changed); } return; }
+      var e = need[i++]; live++;
+      API.customerHistory(e.id).then(function (h) {
+        var c = (h && h.customer) || {};
+        var p = c.phone_e164 || c.phone_raw || '';
+        if (!cache[e.id] || cache[e.id].p !== p) changed = true;
+        cache[e.id] = { p: p, t: now };
+        (h && h.calls || []).forEach(function (x) { srvCallKeep(x, e.name); });
+      }).catch(function () {}).then(function () { live--; next(); });
+    }
+    for (var k = 0; k < 5; k++) next();
+  }
+
+  function contactsLoad(then) {
+    if (PH.busy) { if (then) then(); return; }
+    PH.busy = true;
+    Promise.all([API.closings(addDays(today(), -1500), addDays(today(), 1)),
+                 API.threads().catch(function () { return []; })]).then(function (r) {
+      PH.src = { rows: r[0] || [], threads: r[1] || [] };
+      PH.contacts = contactsBuild(PH.src.rows, PH.src.threads);
+      if (then) then();
+      contactsHydrate(PH.contacts, function (changed) {
+        PH.busy = false;
+        if (!changed) return;
+        PH.contacts = contactsBuild(PH.src.rows, PH.src.threads);
+        if (phOn('contacts')) contactsList();
+        else if (PH.compose) composeList();
+      });
+    }).catch(function (e) {
+      PH.busy = false;
+      if (!PH.src && phOn('contacts')) gate(e);
+    });
+  }
+
+  function contactsPage() {
+    var first = !PH.contacts;
+    if (first) show(phTabs() + '<div class="empty">Loading your customers&hellip;</div>');
+    else contactsDraw();
+    contactsLoad(function () {
+      if (!phOn('contacts')) return;
+      if (first) contactsDraw(); else contactsList();
+    });
+  }
+
+  function contactsDraw() {
+    show(phTabs() +
+      '<div class="phsearch"><input id="ph_q" type="search" autocomplete="off" placeholder="Search your customers" value="' +
+      esc(PH.q) + '"></div><div id="ph_list"></div>');
+    contactsList();
+  }
+
+  function contactsFilter(q) {
+    var n = sameWords(q), nd = String(q || '').replace(/\D/g, '');
+    return (PH.contacts || []).filter(function (e) {
+      if (!n && !nd) return true;
+      if (n && sameWords(e.name + ' ' + e.address).indexOf(n) >= 0) return true;
+      return nd.length >= 3 && phDigits(e.phone).indexOf(nd) >= 0;
+    });
+  }
+
+  function contactsList() {
+    var box = document.getElementById('ph_list');
+    if (!box) return;
+    var all = PH.contacts || [], rows = contactsFilter(PH.q);
+    if (!all.length) {
+      box.innerHTML = '<div class="empty">Nobody here yet.<div class="s" style="margin-top:8px">' +
+        'A customer lands on this list by himself the moment you close a job for him.</div></div>';
+      return;
+    }
+    if (!rows.length) { box.innerHTML = '<div class="empty">Nobody by that.</div>'; return; }
+    var h = '<div class="hd">' + rows.length + (rows.length === 1 ? ' customer' : ' customers') +
+      (isOffice() ? '' : ' &middot; the ones you closed') + '</div><div class="plist">', letter = '';
+    rows.forEach(function (e) {
+      var first = (sameWords(e.name || e.address).charAt(0) || '#').toUpperCase();
+      if (first !== letter) { letter = first; h += '<div class="pletter">' + esc(letter) + '</div>'; }
+      h += '<div class="prow" data-contact="' + esc(e.key) + '">' + phAvatar(e.name, e.phone) +
+        '<div class="grow"><div class="pn ellipsis">' + esc(e.name || '(no name)') + '</div>' +
+        '<div class="ps ellipsis">' + esc(e.phone ? phPretty(e.phone) : (e.address || 'No number on his file')) + '</div></div></div>';
+    });
+    box.innerHTML = h + '</div>';
+  }
+
+  function contactScreen(key) {
+    PH.card = key;
+    mark('contact', key);
+    var e = null;
+    (PH.contacts || []).forEach(function (x) { if (x.key === key) e = x; });
+    if (!e) {
+      if (!PH.contacts) {
+        loading('this customer');
+        contactsLoad(function () { if (PH.card === key) { if (PH.contacts) contactScreen(key); } });
+        return;
+      }
+      PH.card = null; inboxScreen(); return;
+    }
+    titleEl.textContent = 'Contact';
+    var p = phE164(e.phone);
+    var h = '<div class="pcard">' + phAvatar(e.name, e.phone, true) +
+      '<div class="pc-n">' + esc(e.name || '(no name)') + '</div>' +
+      (p ? '<div class="pc-p">' + esc(phPretty(p)) + '</div>' : '<div class="pc-p quiet">No number on his file yet</div>') +
+      (e.address ? '<div class="s">' + esc(e.address) + '</div>' : '') +
+      '<div class="s" style="margin-top:6px">' + e.jobs + (e.jobs === 1 ? ' job' : ' jobs') +
+        (e.last ? ' &middot; last one ' + esc(pretty(e.last)) : '') + '</div></div>';
+    if (p) {
+      h += '<div class="btns2">' +
+        '<a class="btn good" href="tel:' + esc(p) + '" data-name="' + esc(e.name) + '">Call</a>' +
+        '<button class="btn" data-act="ph-text" data-p="' + esc(p) + '" data-n="' + esc(e.name) + '">Message</button></div>';
+    }
+    if (e.id) h += '<div style="height:10px"></div><button class="btn ghost" data-act="ph-file" data-id="' + esc(e.id) + '">Open his file</button>';
+    show(h);
+  }
+
+  /* ----- the calls ----- */
+
+  /* What he dials from this app is written down on this phone as he dials it.
+     Calls through the business number come from the office, when that number
+     is on. Both land in the same list. */
+  var CALL_STORE = 'aio2.calls';
+  function callsLocal() {
+    try { var a = JSON.parse(localStorage.getItem(CALL_STORE) || '[]'); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+  }
+  function callLog(phone, name) {
+    var p = phE164(phone);
+    if (!p || window.AS_PERSON) return;
+    var a = callsLocal();
+    a.unshift({ p: p, n: name || phName(p) || '', at: new Date().toISOString(), dir: 'outgoing' });
+    try { localStorage.setItem(CALL_STORE, JSON.stringify(a.slice(0, 300))); } catch (e) {}
+  }
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest && ev.target.closest('a[href^="tel:"]');
+    if (a) callLog(a.getAttribute('href').slice(4), a.getAttribute('data-name') || '');
+  }, true);
+
+  function srvCallShape(c, name) {
+    if (!c) return null;
+    var dir = String(c.direction || c.dir || 'incoming').toLowerCase();
+    var out = /out/.test(dir);
+    var p = out ? (c.to_e164 || c.to || c.phone) : (c.from_e164 || c.from || c.phone);
+    var at = c.started_at || c.at || c.created_at;
+    if (!p || !at) return null;
+    return { id: c.id || '', p: phE164(p) || String(p), n: c.customer_name || c.name || name || '', at: at,
+             dir: out ? 'outgoing' : 'incoming',
+             missed: !out && (c.answered === false || /miss|no.?answer/i.test(String(c.status || ''))),
+             secs: Number(c.duration_sec || c.duration || 0) || 0, note: c.summary || '' };
+  }
+  function srvCallKeep(c, name) {
+    var x = srvCallShape(c, name);
+    if (!x) return;
+    for (var i = 0; i < PH.srvCalls.length; i++) {
+      if ((x.id && PH.srvCalls[i].id === x.id) || (PH.srvCalls[i].p === x.p && PH.srvCalls[i].at === x.at)) return;
+    }
+    PH.srvCalls.push(x);
+  }
+  function callsFetch() {
+    if (PH.callsSrv === false) return Promise.resolve();
+    return API.rpc('calls_for', { p_key: API.key() }).then(function (rows) {
+      PH.callsSrv = true;
+      (rows || []).forEach(function (c) { srvCallKeep(c); });
+    }).catch(function (e) {
+      /* the office has not built the call log yet - stop asking for it */
+      if (/could not find the function|404/i.test(String(e && e.message))) PH.callsSrv = false;
+    });
+  }
+
+  function callsAll() {
+    var a = PH.srvCalls.slice();
+    if (!window.AS_PERSON) a = a.concat(callsLocal());
+    a.sort(function (x, y) { return String(y.at).localeCompare(String(x.at)); });
+    return a.slice(0, 200);
+  }
 
   function dialPretty(d) {
     if (!d) return '';
@@ -2028,7 +2388,6 @@
   }
 
   function dialPad() {
-    mark('dial');
     var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
     var h = '<div class="card pad">' +
       '<div class="pad-num">' + (DIAL ? esc(dialPretty(DIAL)) : '<i>Type a number</i>') + '</div>' +
@@ -2038,81 +2397,364 @@
     });
     h += '</div><div class="pad-bot">' +
       (DIAL ? '<a class="btn good" href="tel:' + esc(DIAL) + '">Call ' + esc(dialPretty(DIAL)) + '</a>' +
-              '<a class="btn" href="sms:' + esc(DIAL) + '">Text</a>' +
+              (phDigits(DIAL) ? '<button class="btn" data-act="ph-text" data-p="' + esc(phE164(DIAL)) + '">Text</button>' : '') +
               '<button class="btn ghost" data-act="dial-del">Delete</button>'
             : '<div class="s">The keypad dials straight from this phone.</div>') +
       '</div></div>';
     return h;
   }
 
-  function inboxScreen() {
-    titleEl.textContent = 'My phone';
-    loading('your messages');
-    API.threads().then(function (rows) {
-      rows = rows || [];
-      var html = '<div class="card warn-note">' +
-        '<b>The phone is not live yet.</b>' +
-        '<div class="s">Do not use this screen for customers yet. Keep calling and texting from your own phone ' +
-        'until the business number is switched on.</div></div>' + dialPad();
-      if (!rows.length) {
-        html += '<div class="hd">Conversations</div><div class="empty">No messages yet.</div>';
-      } else {
-        html += '<div class="hd">Conversations</div>';
-        rows.forEach(function (t) {
-          html += '<div class="card tap' + (t.unread ? ' unread' : '') + '" data-thread="' + esc(t.phone) + '" data-who="' + esc(t.name || t.phone) + '">' +
-            '<div class="row"><div class="grow">' +
-              '<div class="t ellipsis">' + esc(t.name || t.phone) + '</div>' +
-              (t.address ? '<div class="s ellipsis">' + esc(t.address) + '</div>' : '') +
-              '<div class="msgline ellipsis">' + (t.dir === 'outgoing' ? '<i>you: </i>' : '') + esc(t.last || '') + '</div>' +
-              (isOffice() && t.owner ? '<div class="tl-meta">' + esc(t.owner) + '</div>' : '') +
-            '</div>' +
-            '<div class="estright"><div class="tl-meta">' + esc(ago(t.at)) + '</div>' +
-              (t.unread ? '<span class="dot">' + t.unread + '</span>' : '') +
-            '</div></div></div>';
-        });
-      }
-      show(html);
-    }).catch(gate);
+  function callsPage() {
+    callsDraw();
+    callsFetch().then(function () { if (phOn('calls') && !DIAL) callsDraw(); });
+    if (!PH.contacts) contactsLoad(function () { if (phOn('calls') && !DIAL) callsDraw(); });
+  }
+
+  function callsDraw() {
+    var rows = callsAll();
+    var h = phTabs() +
+      '<button class="btn quiet" data-act="ph-pad">' + (PH.pad ? 'Hide the keypad' : 'Keypad') + '</button>' +
+      (PH.pad ? dialPad() : '') +
+      '<div class="hd">Recent</div>';
+    if (!rows.length) {
+      h += '<div class="empty">No calls yet.<div class="s" style="margin-top:8px">' +
+        (window.AS_PERSON ? 'What he dials from his own phone stays on his phone.'
+          : 'Every call you make from this app is kept here. Calls on the business number join them when that number is switched on.') +
+        '</div></div>';
+    } else {
+      h += '<div class="plist">';
+      rows.forEach(function (c) {
+        var name = c.n || phName(c.p);
+        h += '<div class="prow call' + (c.missed ? ' missed' : '') + '">' + phAvatar(name, c.p) +
+          '<div class="grow"><div class="pn ellipsis">' + esc(name || phPretty(c.p)) + '</div>' +
+          '<div class="ps ellipsis"><span class="arr">' + (c.dir === 'outgoing' ? '&#8599;' : '&#8601;') + '</span> ' +
+            (c.missed ? 'Missed' : (c.dir === 'outgoing' ? 'Outgoing' : 'Incoming')) +
+            (name ? ' &middot; ' + esc(phPretty(c.p)) : '') +
+            (c.secs ? ' &middot; ' + Math.max(1, Math.round(c.secs / 60)) + ' min' : '') + '</div></div>' +
+          '<div class="pt">' + esc(dayName(c.at) === 'Today' ? clock(c.at) : dayName(c.at)) + '</div>' +
+          '<a class="rbtn" href="tel:' + esc(c.p) + '" data-name="' + esc(name) + '" aria-label="Call">' + IC_CALL + '</a>' +
+          '<button class="rbtn" data-act="ph-text" data-p="' + esc(c.p) + '" data-n="' + esc(name) + '" aria-label="Message">' + IC_MSG + '</button>' +
+          '</div>';
+      });
+      h += '</div>';
+    }
+    show(h);
+  }
+
+  /* ----- the messages ----- */
+
+  /* A message for later is a row with a time on it: who, what, when. The
+     office sends it when its minute comes. Until the office has its sender,
+     the row waits on this phone and says so plainly - it never pretends it
+     will go out by itself. */
+  var SCHED_STORE = 'aio2.sched';
+  function schedLocal() {
+    try { var a = JSON.parse(localStorage.getItem(SCHED_STORE) || '[]'); return Array.isArray(a) ? a : []; }
+    catch (e) { return []; }
+  }
+  function schedLocalSave(a) { try { localStorage.setItem(SCHED_STORE, JSON.stringify(a)); } catch (e) {} }
+  function noSuchFn(e) { return /could not find the function|404/i.test(String(e && e.message)); }
+
+  function schedShape(r) {
+    return { id: String(r.id), phone: phE164(r.phone || r.to || r.to_e164) || '', body: r.body || '',
+             send_at: r.send_at || r.at, status: r.status || 'pending', local: !!r.local };
+  }
+  function schedFetch() {
+    function mine() { return schedLocal().map(schedShape); }
+    if (PH.schedSrv === false) { PH.sched = mine(); return Promise.resolve(PH.sched); }
+    return API.rpc('msg_scheduled', { p_key: API.key() }).then(function (rows) {
+      PH.schedSrv = true;
+      PH.sched = (rows || []).map(schedShape)
+        .filter(function (r) { return r.status === 'pending' || r.status === 'scheduled'; }).concat(mine());
+      schedPush();
+      return PH.sched;
+    }).catch(function (e) {
+      if (noSuchFn(e)) PH.schedSrv = false;
+      PH.sched = mine();
+      return PH.sched;
+    });
+  }
+  /* rows that were waiting on this phone go up the moment the office can take them */
+  function schedPush() {
+    var a = schedLocal();
+    if (!a.length || PH.schedSrv !== true) return;
+    var row = a[0];
+    API.rpc('msg_schedule', { p_key: API.key(), p_to: row.phone, p_body: row.body, p_at: row.send_at })
+      .then(function () {
+        schedLocalSave(schedLocal().filter(function (x) { return x.id !== row.id; }));
+        schedPush();
+      }).catch(function () {});
+  }
+  function schedAdd(phone, body, at) {
+    function keepHere() {
+      var a = schedLocal();
+      a.push({ id: 'L' + Date.now(), phone: phone, body: body, send_at: at, status: 'pending', local: true });
+      schedLocalSave(a);
+    }
+    if (PH.schedSrv === false) { keepHere(); return Promise.resolve(); }
+    return API.rpc('msg_schedule', { p_key: API.key(), p_to: phone, p_body: body, p_at: at })
+      .then(function () { PH.schedSrv = true; })
+      .catch(function (e) {
+        if (!noSuchFn(e)) throw e;
+        PH.schedSrv = false; keepHere();
+      });
+  }
+  function schedDrop(id) {
+    if (/^L/.test(String(id))) {
+      schedLocalSave(schedLocal().filter(function (x) { return String(x.id) !== String(id); }));
+      return Promise.resolve();
+    }
+    return API.rpc('msg_schedule_cancel', { p_key: API.key(), p_id: id });
+  }
+  function schedFor(phone) {
+    var d = phDigits(phone);
+    return (PH.sched || []).filter(function (r) { return phDigits(r.phone) === d; })
+      .sort(function (x, y) { return String(x.send_at).localeCompare(String(y.send_at)); });
+  }
+
+  function msgsPage() {
+    if (PH.threads) msgsDraw();
+    else show(phTabs() + '<div class="empty">Loading your messages&hellip;</div>');
+    Promise.all([API.threads(), schedFetch()]).then(function (r) {
+      PH.threads = r[0] || [];
+      PH.threads.forEach(function (t) { phKnow(t.phone, t.name); });
+      if (phOn('msgs')) msgsDraw();
+    }).catch(function (e) { if (phOn('msgs')) gate(e); });
+  }
+
+  function msgsDraw() {
+    var rows = PH.threads || [], waiting = (PH.sched || []).slice()
+      .sort(function (x, y) { return String(x.send_at).localeCompare(String(y.send_at)); });
+    var h = phTabs() + phNotLive() +
+      '<button class="btn primary" data-act="ph-new">New message</button>';
+    if (waiting.length) {
+      h += '<div class="hd">Scheduled</div><div class="plist">';
+      waiting.forEach(function (r) {
+        var nm = phName(r.phone) || phPretty(r.phone);
+        h += '<div class="prow" data-thread="' + esc(r.phone) + '" data-who="' + esc(nm) + '">' +
+          '<span class="av sched">' + IC_CLOCK + '</span>' +
+          '<div class="grow"><div class="mtop"><b class="ellipsis">' + esc(nm) + '</b>' +
+          '<span class="pt">' + esc(whenFull(r.send_at)) + '</span></div>' +
+          '<div class="ps ellipsis">' + esc(r.body) + '</div></div></div>';
+      });
+      h += '</div>';
+    }
+    h += '<div class="hd">Messages</div>';
+    if (!rows.length) {
+      h += '<div class="empty">No messages yet.</div>';
+    } else {
+      h += '<div class="plist">';
+      rows.forEach(function (t) {
+        var nm = t.name || phPretty(t.phone);
+        h += '<div class="prow' + (t.unread ? ' unread' : '') + '" data-thread="' + esc(t.phone) + '" data-who="' + esc(nm) + '">' +
+          phAvatar(t.name, t.phone) +
+          '<div class="grow"><div class="mtop"><b class="ellipsis">' + esc(nm) + '</b>' +
+            '<span class="pt">' + esc(ago(t.at)) + '</span></div>' +
+          '<div class="mbot"><span class="ps ellipsis">' + (t.dir === 'outgoing' ? 'You: ' : '') + esc(t.last || '') + '</span>' +
+            (t.unread ? '<span class="dot">' + esc(t.unread) + '</span>' : '') + '</div>' +
+          (isOffice() && t.owner ? '<div class="tl-meta">' + esc(t.owner) + '</div>' : '') +
+          '</div></div>';
+      });
+      h += '</div>';
+    }
+    show(h);
+  }
+
+  /* A new message: pick one of his people, or type a number nobody has yet. */
+  function composeScreen() {
+    PH.compose = true;
+    mark('compose');
+    titleEl.textContent = 'New message';
+    show('<div class="phsearch"><input id="ph_to" type="search" autocomplete="off" inputmode="text" ' +
+      'placeholder="To: a name or a number" value="' + esc(PH.cq) + '"></div><div id="ph_to_list"></div>');
+    composeList();
+    if (!PH.contacts) contactsLoad(function () { if (PH.compose) composeList(); });
+    var el = document.getElementById('ph_to');
+    if (el) el.focus();
+  }
+
+  function composeList() {
+    var box = document.getElementById('ph_to_list');
+    if (!box) return;
+    var q = PH.cq, h = '';
+    var typed = /^[+\d\s().-]+$/.test(q) ? phE164(q) : '';
+    if (typed && phDigits(typed).length >= 10) {
+      h += '<div class="plist"><div class="prow" data-thread="' + esc(typed) + '" data-who="' + esc(phName(typed) || phPretty(typed)) + '">' +
+        phAvatar('', typed) + '<div class="grow"><div class="pn">Text ' + esc(phPretty(typed)) + '</div></div></div></div>';
+    }
+    var rows = contactsFilter(q).filter(function (e) { return phDigits(e.phone); }).slice(0, 60);
+    if (rows.length) {
+      h += '<div class="hd">Your customers</div><div class="plist">';
+      rows.forEach(function (e) {
+        h += '<div class="prow" data-thread="' + esc(phE164(e.phone)) + '" data-who="' + esc(e.name || phPretty(e.phone)) + '">' +
+          phAvatar(e.name, e.phone) + '<div class="grow"><div class="pn ellipsis">' + esc(e.name || '(no name)') + '</div>' +
+          '<div class="ps ellipsis">' + esc(phPretty(e.phone)) + '</div></div></div>';
+      });
+      h += '</div>';
+    } else if (!h) {
+      h = '<div class="empty small">' + (PH.contacts ? 'Type a full number, or the name of a customer who has a number on his file.' : 'Loading your customers&hellip;') + '</div>';
+    }
+    box.innerHTML = h;
+  }
+
+  function msgMedia(m) {
+    var a = m.media;
+    if (!a) return '';
+    if (typeof a === 'string') a = [a];
+    if (!Array.isArray(a)) return '';
+    return a.map(function (x) {
+      var u = typeof x === 'string' ? x : (x && (x.url || x.src)) || '';
+      return /^https:\/\//.test(u) ? '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img class="bimg" src="' + esc(u) + '" alt="photo"></a>' : '';
+    }).join('');
   }
 
   function threadScreen(phone, who) {
+    var draftEl = document.getElementById('m_body');
+    if (draftEl && PH.thread) PH.drafts[phDigits(PH.thread)] = draftEl.value;
+    var prev = PH.thread;
+    var fresh = prev !== phone || !document.querySelector('.thread');
+    PH.thread = phone; PH.compose = false; PH.card = null;
+    state.tab = 'inbox';
     state.thread = phone;
-    state.threadWho = who || state.threadWho || '';
-    titleEl.textContent = state.threadWho || 'Messages';
-    loading('the conversation');
-    API.thread(phone).then(function (msgs) {
-      var html = '<div class="threadhead">' + esc(phone) +
-        ' <a class="lnk" href="tel:' + esc(tel(phone)) + '">Call</a></div><div class="thread">';
-      (msgs || []).forEach(function (m) {
-        html += '<div class="bub ' + (m.dir === 'incoming' ? 'them' : 'us') + '">' +
-          '<div class="bt">' + esc(m.body || '') + '</div>' +
-          '<div class="bm">' + (m.dir === 'outgoing' && m.who ? esc(m.who) + ' · ' : '') + esc(ago(m.at)) + '</div>' +
-          '</div>';
+    PH.who = who || phName(phone) || (prev === phone ? PH.who : '') || '';
+    state.threadWho = PH.who;
+    phKnow(phone, PH.who);
+    mark('thread', phone);
+    var nice = PH.who && !/^[+\d\s().-]+$/.test(PH.who) ? PH.who : phPretty(phone);
+    titleEl.textContent = nice || 'Messages';
+    if (fresh) loading('the conversation');
+    Promise.all([API.thread(phone), schedFetch()]).then(function (r) {
+      if (PH.thread !== phone || state.tab !== 'inbox') return;
+      var msgs = r[0] || [];
+      var typedEl = document.getElementById('m_body');
+      var draft = typedEl ? typedEl.value : (PH.drafts[phDigits(phone)] || '');
+      var had = typedEl && document.activeElement === typedEl;
+      var html = '<div class="thhead">' + phAvatar(PH.who, phone) +
+        '<div class="grow"><div class="pn ellipsis">' + esc(nice) + '</div>' +
+        (nice !== phPretty(phone) ? '<div class="ps">' + esc(phPretty(phone)) + '</div>' : '') + '</div>' +
+        '<a class="rbtn" href="tel:' + esc(tel(phone)) + '" data-name="' + esc(PH.who) + '" aria-label="Call">' + IC_CALL + '</a></div>' +
+        '<div class="thread">';
+      var day = '';
+      if (!msgs.length) html += '<div class="daysep">No messages with him yet</div>';
+      msgs.forEach(function (m) {
+        var d = dayName(m.at);
+        if (d && d !== day) { day = d; html += '<div class="daysep">' + esc(d) + '</div>'; }
+        var us = m.dir !== 'incoming';
+        html += '<div class="bub ' + (us ? 'us' : 'them') + '">' + msgMedia(m) +
+          (m.body ? '<div class="bt">' + esc(m.body) + '</div>' : '') +
+          '<div class="bm">' + (us && m.who ? esc(m.who) + ' &middot; ' : '') + esc(clock(m.at)) + '</div></div>';
+      });
+      schedFor(phone).forEach(function (s) {
+        var late = new Date(s.send_at).getTime() < Date.now();
+        html += '<div class="bub us sched"><div class="bt">' + esc(s.body) + '</div>' +
+          '<div class="bm">' + IC_CLOCK + ' ' + (late ? 'Was due ' : 'Scheduled for ') + esc(whenFull(s.send_at)) +
+          (s.local ? '<br>Saved on this phone. The office sender is not on yet, so it will not go out by itself.' : '') + '</div>' +
+          '<div class="bact">' +
+            (s.local ? '<button class="lnk" data-act="sched-now" data-id="' + esc(s.id) + '">Send it now</button>' : '') +
+            '<button class="lnk" data-act="sched-cancel" data-id="' + esc(s.id) + '">Cancel it</button></div></div>';
       });
       html += '</div>' +
-        '<div class="composer">' +
-          '<textarea id="m_body" rows="2" placeholder="Write to him"></textarea>' +
-          '<button class="btn primary" data-act="msg-send">Send</button>' +
-          '<button class="btn ghost" data-act="msg-back">Back</button>' +
+        '<div class="composer2">' +
+          '<button class="cbtn" data-act="msg-sched" aria-label="Schedule message" title="Schedule message">' + IC_CLOCK + '</button>' +
+          '<textarea id="m_body" rows="1" placeholder="Text message" aria-label="Text message">' + esc(draft) + '</textarea>' +
+          '<button class="cbtn send" data-act="msg-send" aria-label="Send message" title="Send message">' + IC_SEND + '</button>' +
         '</div>';
       show(html);
-      var t = document.querySelector('.thread');
-      if (t) t.scrollTop = t.scrollHeight;
-    }).catch(gate);
+      var box = document.getElementById('m_body');
+      if (box) { msgGrow(box); if (had) { box.focus(); box.setSelectionRange(draft.length, draft.length); } }
+      window.scrollTo(0, document.body.scrollHeight);
+    }).catch(function (e) { if (PH.thread === phone) gate(e); });
+  }
+
+  function msgGrow(el) {
+    el.style.height = 'auto';
+    el.style.height = Math.min(140, Math.max(44, el.scrollHeight)) + 'px';
   }
 
   function msgSend() {
     var el = document.getElementById('m_body');
     var body = el ? el.value.trim() : '';
-    if (!body) return;
+    if (!body) { if (el) el.focus(); return; }
     var btn = document.querySelector('[data-act="msg-send"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
-    API.sendMsg(state.thread, body).then(function () {
-      threadScreen(state.thread);
+    if (btn) btn.disabled = true;
+    API.sendMsg(PH.thread, body).then(function () {
+      if (el) el.value = '';
+      PH.drafts[phDigits(PH.thread)] = '';
+      PH.threads = null;
+      threadScreen(PH.thread, PH.who);
     }).catch(function (e) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Send'; }
+      if (btn) btn.disabled = false;
       alert(e.message);
     });
+  }
+
+  function localStamp(d) {
+    function z(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + 'T' + z(d.getHours()) + ':' + z(d.getMinutes());
+  }
+  function schedQuick(k) {
+    var d = new Date();
+    if (k === 'hour') { d.setMinutes(d.getMinutes() + 60, 0, 0); return d; }
+    if (k === 'eve') { d.setHours(18, 0, 0, 0); if (d.getTime() < Date.now() + 60000) d.setDate(d.getDate() + 1); return d; }
+    d.setDate(d.getDate() + 1); d.setHours(9, 0, 0, 0);
+    if (k === 'mon') { while (d.getDay() !== 1) d.setDate(d.getDate() + 1); }
+    return d;
+  }
+
+  function schedSheet() {
+    var el = document.getElementById('m_body');
+    var body = el ? el.value.trim() : '';
+    if (!body) { if (el) { el.placeholder = 'Write the message first'; el.focus(); } return; }
+    schedClose();
+    var w = document.createElement('div');
+    w.className = 'sheet'; w.id = 'schedsheet';
+    w.innerHTML = '<div class="sheet-in schedin">' +
+      '<div class="sheet-top"><b>Schedule message</b><button class="lnk" data-act="sched-x">Close</button></div>' +
+      '<div class="s">To ' + esc(PH.who && phName(PH.thread) ? PH.who + ' · ' : '') + esc(phPretty(PH.thread)) + '</div>' +
+      '<div class="schedprev">' + esc(body) + '</div>' +
+      '<div class="chips">' +
+        '<button class="chip" data-act="sched-chip" data-k="hour">In 1 hour</button>' +
+        '<button class="chip" data-act="sched-chip" data-k="eve">6:00 PM</button>' +
+        '<button class="chip" data-act="sched-chip" data-k="tom">Tomorrow 9:00 AM</button>' +
+        '<button class="chip" data-act="sched-chip" data-k="mon">Monday 9:00 AM</button>' +
+      '</div>' +
+      '<label class="f" style="margin-top:4px"><span>Send it at</span>' +
+        '<input id="sc_at" type="datetime-local" value="' + localStamp(schedQuick('tom')) + '" min="' + localStamp(new Date()) + '"></label>' +
+      '<div id="sc_err" class="s" style="color:var(--red);min-height:18px;margin:6px 0"></div>' +
+      '<button class="btn primary" data-act="sched-go">Schedule message</button></div>';
+    document.body.appendChild(w);
+  }
+  function schedClose() {
+    var s = document.getElementById('schedsheet');
+    if (s) s.remove();
+  }
+  function schedGo() {
+    var el = document.getElementById('m_body'), at = document.getElementById('sc_at'), err = document.getElementById('sc_err');
+    var body = el ? el.value.trim() : '';
+    var when = at && at.value ? new Date(at.value) : null;
+    if (!body) { schedClose(); return; }
+    if (!when || isNaN(when.getTime())) { if (err) err.textContent = 'Pick a day and a time.'; return; }
+    if (when.getTime() < Date.now() + 60000) { if (err) err.textContent = 'That time has already passed.'; return; }
+    var btn = document.querySelector('[data-act="sched-go"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    schedAdd(phE164(PH.thread) || PH.thread, body, when.toISOString()).then(function () {
+      if (el) el.value = '';
+      PH.drafts[phDigits(PH.thread)] = '';
+      schedClose();
+      threadScreen(PH.thread, PH.who);
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Schedule message'; }
+      if (err) err.textContent = e.message;
+    });
+  }
+  function schedNow(id) {
+    var row = null;
+    schedLocal().forEach(function (x) { if (String(x.id) === String(id)) row = x; });
+    if (!row) return;
+    API.sendMsg(row.phone, row.body).then(function () {
+      return schedDrop(id);
+    }).then(function () { PH.threads = null; threadScreen(PH.thread, PH.who); })
+      .catch(function (e) { alert(e.message); });
   }
 
   function boardCard(j) {
@@ -2561,6 +3203,13 @@
   }
 
   document.addEventListener('input', function (ev) {
+    if (ev.target && ev.target.id === 'ph_q') { PH.q = ev.target.value; contactsList(); return; }
+    if (ev.target && ev.target.id === 'ph_to') { PH.cq = ev.target.value; composeList(); return; }
+    if (ev.target && ev.target.id === 'm_body') {
+      msgGrow(ev.target);
+      if (PH.thread) PH.drafts[phDigits(PH.thread)] = ev.target.value;
+      return;
+    }
     if (ev.target && /iv_price|iv_what|iv_desc/.test(ev.target.className)) {
       invRead();
       var tt = document.getElementById('iv_total');
@@ -2642,7 +3291,11 @@
     if (ev.target.closest && ev.target.closest('#back')) { keepCatch(); goBack(); return; }
 
     var tab = ev.target.closest && ev.target.closest('nav.tabs button');
-    if (tab) { keepCatch(); state.tab = tab.getAttribute('data-tab'); mark('tab'); render(); return; }
+    if (tab) {
+      keepCatch();
+      PH.thread = null; PH.card = null; PH.compose = false;
+      state.tab = tab.getAttribute('data-tab'); mark('tab'); render(); return;
+    }
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
     if (cust) { customerScreen(cust.getAttribute('data-cust')); return; }
@@ -2661,6 +3314,9 @@
 
     var th = ev.target.closest && ev.target.closest('[data-thread]');
     if (th) { threadScreen(th.getAttribute('data-thread'), th.getAttribute('data-who')); return; }
+
+    var pc = ev.target.closest && ev.target.closest('[data-contact]');
+    if (pc) { contactScreen(pc.getAttribute('data-contact')); return; }
 
     var act = ev.target.closest && ev.target.closest('[data-act]');
     if (!act) return;
@@ -2782,7 +3438,29 @@
     }
     else if (a === 'go-calls') callsScreen();
     else if (a === 'msg-send') msgSend();
-    else if (a === 'msg-back') { state.tab = 'inbox'; render(); }
+    else if (a === 'msg-back') { PH.thread = null; state.tab = 'inbox'; render(); }
+    else if (a === 'msg-sched') schedSheet();
+    else if (a === 'sched-x') schedClose();
+    else if (a === 'sched-go') schedGo();
+    else if (a === 'sched-chip') {
+      var sat = document.getElementById('sc_at');
+      if (sat) sat.value = localStamp(schedQuick(act.getAttribute('data-k')));
+    }
+    else if (a === 'sched-now') schedNow(act.getAttribute('data-id'));
+    else if (a === 'sched-cancel') {
+      act.disabled = true;
+      schedDrop(act.getAttribute('data-id')).then(function () { threadScreen(PH.thread, PH.who); })
+        .catch(function (e) { act.disabled = false; alert(e.message); });
+    }
+    else if (a === 'ph-tab') {
+      PH.tab = act.getAttribute('data-k');
+      PH.thread = null; PH.card = null; PH.compose = false;
+      keepSave(); inboxScreen();
+    }
+    else if (a === 'ph-pad') { PH.pad = !PH.pad; callsDraw(); }
+    else if (a === 'ph-new') { PH.cq = ''; composeScreen(); }
+    else if (a === 'ph-text') threadScreen(act.getAttribute('data-p'), act.getAttribute('data-n') || '');
+    else if (a === 'ph-file') customerScreen(act.getAttribute('data-id'));
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
     else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); workDraw(); }
     else if (a === 'wk-reload') { WORK.rows = null; estimatesScreen(); }
@@ -2909,7 +3587,7 @@
   var BACK = [], backing = false;
 
   function snap() {
-    return { tab: state.tab, view: VIEW, job: state.onJob || null,
+    return { tab: state.tab, view: VIEW, job: state.onJob || null, ph: PH.tab, who: PH.who,
              inv: INV, est: estDraft, work: { q: WORK.q, filter: WORK.filter } };
   }
 
@@ -2955,6 +3633,8 @@
         tab: state.tab,
         view: VIEW,
         job: state.onJob || null,
+        ph: PH.tab,
+        who: PH.who,
         inv: INV,
         est: estDraft,
         work: { q: WORK.q, filter: WORK.filter }
@@ -2988,7 +3668,12 @@
     if (s.job) state.onJob = s.job;
     if (s.work) { WORK.q = s.work.q || ''; WORK.filter = s.work.filter || 'all'; }
     state.tab = s.tab || 'today';
+    if (s.ph) PH.tab = s.ph;
+    PH.thread = null; PH.card = null; PH.compose = false;
     try {
+      if (v.name === 'thread' && v.arg) { state.tab = 'inbox'; threadScreen(v.arg, s.who || ''); return true; }
+      if (v.name === 'contact' && v.arg) { state.tab = 'inbox'; contactScreen(v.arg); return true; }
+      if (v.name === 'compose') { state.tab = 'inbox'; composeScreen(); return true; }
       if (v.name === 'job' && state.onJob && state.onJob.id) {
         SAYS[String(state.onJob.id)] = state.onJob;
         jobOpen(state.onJob.id); return true;
@@ -2997,7 +3682,6 @@
       if (v.name === 'estform' && estDraft) { estimateForm(estDraft); return true; }
       if (v.name === 'newwork') { newWork(); return true; }
       if (v.name === 'doc' && v.arg) { estOpen(v.arg); return true; }
-      if (v.name === 'dial') { dialPad(); return true; }
       if (v.name === 'book') { bookForm(); return true; }
     } catch (e) {}
     return false;

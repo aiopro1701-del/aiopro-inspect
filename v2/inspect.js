@@ -269,7 +269,7 @@
       global.LAST_INSPECTION = {
         id: (r && r.id) || '',
         share_id: (r && r.share_id) || '',
-        number: (r && r.number) || '',
+        number: (global.docNo ? global.docNo('inspection', r && r.number) : (r && r.number)) || '',
         kind: 'inspection',
         customer: {
           name: (S.meta.customer && S.meta.customer.name) || S.meta.name || '',
