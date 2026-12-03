@@ -5399,9 +5399,14 @@
      A signed estimate is a job won. It sits with the open jobs until money
      is taken on it, and from there it is one tap to take it. A payment link
      that has gone out and not come back yet waits there too. */
+  /* The rule starts on the day it went in. Estimates signed before that came
+     across from the old app, and many of those jobs were finished and paid
+     long ago without the paper ever being marked - they are not put on
+     anybody's open list until each one has been checked. */
+  var OPEN_FROM = '2026-12-03T06:00:00';
   function openDocs(rows) {
     return (rows || []).filter(function (d) {
-      return d.kind === 'estimate' && d.signed_at &&
+      return d.kind === 'estimate' && d.signed_at && String(d.signed_at).slice(0, 19) >= OPEN_FROM &&
              !/^(booked|closed|lost|dead|cancelled|signed-elsewhere)$/.test(String(d.status || ''));
     });
   }
