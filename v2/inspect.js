@@ -63,6 +63,7 @@
   function save() {
     if (!S.started) return;
     try {
+      localStorage.setItem('aio2.inspecting', S.templateKey);
       localStorage.setItem(cacheKey(), JSON.stringify({
         at: S.at, answers: S.answers, photos: S.photos, meta: S.meta,
         level: S.level, started: true, t: Date.now()
@@ -100,7 +101,21 @@
     S.started = true; S.kept = null;
     paint();
   }
-  function clearCache() { try { localStorage.removeItem(cacheKey()); } catch (e) {} }
+  function clearCache() { try { localStorage.removeItem(cacheKey()); localStorage.removeItem('aio2.inspecting'); } catch (e) {} }
+  /* The phone threw the page away - the camera does that on a small phone.
+     Go straight back to the checkpoint he was on, with nothing to press. */
+  function goOn() {
+    var k = null;
+    try { k = localStorage.getItem('aio2.inspecting'); } catch (e) {}
+    var tpl = k && global.CHECKLISTS[k];
+    if (!tpl) return false;
+    S = { templateKey: k, tpl: tpl, meta: meta4({}), level: null, steps: [], at: 0, answers: {}, photos: {},
+          started: false, kept: null };
+    S.kept = peek();
+    if (!S.kept) { S = null; return false; }
+    resume();
+    return true;
+  }
 
   function count(tpl, level) { return flatten(tpl, level).length; }
 
@@ -273,6 +288,7 @@
   function onPhoto(ev) {
     var files = [].slice.call((ev.target && ev.target.files) || []);
     if (!files.length) return;
+    grabNote();                       /* what he had typed stays typed */
     var key = S.steps[S.at].item.key;
     S.photos[key] = S.photos[key] || [];
     var left = files.length;
@@ -416,6 +432,7 @@
         '<div class="actions">' +
           '<button class="btn primary" data-ins="send">Send it to the customer</button>' +
           '<button class="btn" data-ins="toest">Write an estimate for him</button>' +
+          '<button class="btn" data-ins="toinv">Make an invoice for him</button>' +
           '<button class="btn ghost" data-act="back">Done</button>' +
         '</div>';
     }).catch(function (e) {
@@ -443,12 +460,17 @@
     if (!t) return;
     var a = t.getAttribute('data-ins');
     if (a === 'pick') { begin(t.getAttribute('data-k'), global.INSPECT_META || {}); return; }
-    if (a === 'send' || a === 'toest') {
+    if (a === 'send' || a === 'toest' || a === 'toinv') {
       if (global.afterInspection) global.afterInspection(a, global.LAST_INSPECTION || {});
       return;
     }
     if (!S) return;
-    if (a === 'leave') { S = null; if (global.renderApp) global.renderApp(); return; }
+    if (a === 'leave') {
+      S = null;
+      try { localStorage.removeItem('aio2.inspecting'); } catch (e) {}
+      if (global.renderApp) global.renderApp();
+      return;
+    }
     if (a === 'resume') { resume(); return; }
     if (a === 'fresh') { clearCache(); S.kept = null; paintStart(); return; }
     if (a === 'level') { start(Number(t.getAttribute('data-l')) || 0); return; }
@@ -477,5 +499,5 @@
     }
   });
 
-  global.Inspect = { picker: picker, begin: begin };
+  global.Inspect = { picker: picker, begin: begin, goOn: goOn };
 })(window);

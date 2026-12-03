@@ -229,7 +229,7 @@
       }).catch(function () { /* never let the calendar hold up the app */ });
     },
 
-    squareLink: function (amount, what, job, buyer) {
+    squareLink: function (amount, what, job, buyer, more) {
       /* The link has to be made by talking to Square, which the database
          cannot do and wait for an answer. The office function does it, with
          the token that never leaves the server. */
@@ -240,7 +240,10 @@
                    'Authorization': 'Bearer ' + cfg.key },
         body: JSON.stringify({ op: 'link', key: deviceKey(), amount: amount,
                                what: what || 'Chimney work', job: job || null,
-                               buyer: buyer || null })
+                               buyer: buyer || null,
+                               lines: (more && more.lines) || null,
+                               tipping: !!(more && more.tipping),
+                               meta: (more && more.meta) || null })
       }).then(function (r) {
         return r.json().catch(function () { return null; }).then(function (d) {
           if (!r.ok || !d || d.error) throw new Error((d && d.error) || 'Square did not answer.');
@@ -248,7 +251,13 @@
         });
       });
     },
-    squarePaid: function (id) { return rpc('square_paid', { p_key: deviceKey(), p_id: id }); },
+    /* Has a link that went out been paid, and with how much of a tip. */
+    squareCheck: function (order, link) { return payCall({ op: 'check', order: order || '', link: link || '' }); },
+    squareVoid: function (link) { return payCall({ op: 'void', link: link || '' }); },
+    payLinks: function () { return rpc('pay_links_open', { p_key: deviceKey() }); },
+    payLinkDone: function (link, paid) {
+      return rpc('pay_link_done', { p_key: deviceKey(), p_link: link, p_paid: paid !== false });
+    },
 
     customerSearch: function (q) {
       return rpc('customer_search', { p_key: deviceKey(), p_q: q });
@@ -258,6 +267,21 @@
       return rpc('customer_history', { p_key: deviceKey(), p_customer: id });
     }
   };
+
+  function payCall(body) {
+    var cfg = global.CONFIG;
+    body.key = deviceKey();
+    return fetch(cfg.url + '/functions/v1/pay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (d) {
+        if (!r.ok || !d || d.error) throw new Error((d && d.error) || 'Square did not answer.');
+        return d;
+      });
+    });
+  }
 
   global.API = API;
 })(window);

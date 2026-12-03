@@ -547,3 +547,108 @@ textarea.wa-body{margin-top:10px;font-size:14px;line-height:1.45;min-height:72px
 .wa-code{font-size:30px;font-weight:800;letter-spacing:.14em;text-align:center;padding:14px 0 4px;font-variant-numeric:tabular-nums}
 .wa-on{font-size:12px;font-weight:700;color:var(--green-ink);padding:2px 2px 8px}
 .wa-on.off{color:var(--muted)}
+
+/* ---------- taking payment ---------- */
+.chg-steps{display:flex;margin:16px 0 16px}
+.chg-steps span{flex:1;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11px;font-weight:700;
+  letter-spacing:.04em;text-transform:uppercase;color:var(--muted);position:relative}
+.chg-steps span::before{content:'';position:absolute;top:12px;left:-50%;right:50%;height:2px;background:var(--line)}
+.chg-steps span:first-child::before{display:none}
+.chg-steps i{position:relative;z-index:1;font-style:normal;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;
+  font-size:12px;font-weight:800;background:var(--card);border:2px solid var(--line);color:var(--muted)}
+.chg-steps .on{color:var(--ink)}
+.chg-steps .on i{border-color:var(--green);background:var(--green);color:#fff}
+.chg-steps .done i{border-color:var(--green);color:var(--green)}
+.chg-steps .done::before,.chg-steps .on::before{background:var(--green)}
+.chg-who{padding:2px 2px 12px}
+.chg-who .t{font-size:18px;font-weight:800}
+.chg-money{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px}
+.chg-money:focus-within{border-color:var(--green)}
+.chg-money b{font-size:22px;font-weight:700;color:var(--muted)}
+.chg-money input,.chg-money input:focus{border:0;background:transparent;font-size:26px;font-weight:800;padding:12px 0;
+  width:100%;min-width:0;outline:none;box-shadow:none;border-radius:0}
+.chg-line{display:flex;justify-content:space-between;gap:12px;padding:10px 2px 0;color:var(--muted);font-size:15px}
+.chg-line b{color:var(--ink)}
+.chg-line.strong{color:var(--ink);font-weight:800;font-size:17px}
+.chg-pick{display:flex;align-items:center;gap:14px;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--card);
+  border:1.5px solid var(--line);border-radius:14px;padding:15px 16px;margin:0 0 10px;cursor:pointer}
+.chg-pick i{flex:0 0 auto;width:22px;height:22px;border-radius:50%;border:2px solid var(--line);background:var(--card)}
+.chg-pick.on{border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
+.chg-pick.on i{border-color:var(--green);background:radial-gradient(circle,var(--green) 0 45%,transparent 52%)}
+.chg-pick b{display:block;font-size:16px;font-weight:700}
+.chg-pick small{display:block;font-size:13px;color:var(--muted);margin-top:2px;font-weight:500}
+.chg-pick em{flex:0 0 auto;font-style:normal;font-size:12px;font-weight:700;color:var(--muted);background:var(--soft);
+  border-radius:8px;padding:4px 8px;white-space:nowrap}
+.chg-pick.off{opacity:.55}
+.chg-pick .grow{flex:1;min-width:0}
+.seg{display:grid;grid-template-columns:1fr 1fr;background:var(--soft);border-radius:12px;padding:4px;margin-bottom:14px}
+.seg button{font:inherit;font-weight:700;font-size:14px;border:0;background:transparent;color:var(--muted);border-radius:9px;
+  padding:9px 0;cursor:pointer}
+.seg button.on{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.chg-chips{padding-bottom:12px}
+.chg-chips .chip{flex:1;text-align:center;font-size:16px;font-weight:700;padding:11px 0}
+.chg-sum{margin-top:14px;font-size:15px;color:var(--muted);text-align:center}
+.chg-sum b{color:var(--ink);font-size:17px}
+.chg-msg{color:#b4342b;font-weight:600;font-size:14.5px;margin:12px 2px 0}
+.chg-msg:empty{display:none}
+.chg-ask{text-align:center;padding:18px 6px}
+.chg-ask .q{font-size:24px;font-weight:800;letter-spacing:-.3px}
+.chg-ask .s{margin-top:6px;font-size:15px}
+.chg-tips{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.chg-tip{font:inherit;color:var(--ink);background:var(--card);border:1.5px solid var(--line);border-radius:14px;
+  padding:18px 4px;cursor:pointer;text-align:center}
+.chg-tip b{display:block;font-size:22px;font-weight:800}
+.chg-tip small{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.chg-tip.on{border-color:var(--green);background:var(--green);color:#fff}
+.chg-tip.on small{color:rgba(255,255,255,.85)}
+.chg-total{text-align:center;padding:6px 0 16px}
+.chg-total span{display:block;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.chg-total b{display:block;font-size:38px;font-weight:800;letter-spacing:-1px;line-height:1.15}
+.chg-total small{display:block;font-size:14px;color:var(--muted)}
+.chg-switch{display:flex;align-items:center;gap:14px;background:var(--card);border:1.5px solid var(--line);border-radius:14px;
+  padding:14px 16px;margin:4px 0 0;cursor:pointer}
+.chg-switch input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--green)}
+.chg-switch b{display:block;font-size:15.5px;font-weight:700}
+.chg-switch small{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.chg-bill{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 18px 16px}
+.chg-bill .who{padding-bottom:12px;margin-bottom:6px;border-bottom:1px dashed var(--line)}
+.chg-bill .who b{display:block;font-size:18px;font-weight:800}
+.chg-bill .who span{display:block;font-size:13.5px;color:var(--muted);margin-top:2px}
+.chg-bill .ln{display:flex;justify-content:space-between;gap:14px;padding:8px 0;font-size:16px}
+.chg-bill .ln b{font-weight:700;white-space:nowrap}
+.chg-bill .ln.quiet{color:var(--muted);font-size:14.5px;padding:5px 0}
+.chg-bill .ln.quiet b{font-weight:600}
+.chg-bill .ln.tip span::before{content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--gold);
+  margin-right:8px;vertical-align:1px}
+.chg-bill .tot{display:flex;justify-content:space-between;align-items:baseline;border-top:2px solid var(--ink);margin-top:8px;
+  padding-top:12px;font-weight:800;font-size:17px}
+.chg-bill .tot b{font-size:28px;letter-spacing:-.5px}
+.chg-bill .after{margin-top:8px;font-size:14px;color:var(--muted)}
+.chg-bill .how{display:flex;align-items:center;gap:10px;margin-top:14px;padding-top:12px;border-top:1px dashed var(--line);font-size:14.5px}
+.chg-bill .how span{color:var(--muted)}
+.chg-bill .how b{flex:1}
+.chg-more{display:flex;flex-direction:column;gap:12px;align-items:flex-start;margin:14px 4px 0;font-size:14.5px}
+.chg-more label{display:flex;align-items:center;gap:9px;color:var(--muted)}
+.chg-more input{width:18px;height:18px;margin:0;flex:0 0 auto}
+.chg-split{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 16px;margin-top:10px;font-size:14px;color:var(--muted)}
+.chg-split b{color:var(--ink)}
+.chg-bad{border-color:#b4342b}
+.chg-bad b{color:#b4342b}
+.chg-spin{width:44px;height:44px;margin:6px auto 12px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--green);
+  animation:chgspin 1s linear infinite}
+@keyframes chgspin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.chg-spin{animation:none}}
+:root[data-theme="dark"] .chg-msg,:root[data-theme="dark"] .chg-bad b{color:#e8827a}
+
+/* ---------- the conversation fills the screen; the box sits at the bottom and rides the keyboard ---------- */
+body.in-thread main.wrap{display:flex;flex-direction:column;padding-bottom:0;
+  min-height:calc(var(--vvh,100dvh) - 57px - 68px - var(--safe-b))}
+body.in-thread .thread{flex:1 0 auto;justify-content:flex-end}
+body.in-thread .composer2{margin-top:0;bottom:calc(65px + var(--safe-b) + var(--kb,0px))}
+body.kb nav.tabs{display:none}
+body.kb.in-thread{padding-bottom:0}
+body.kb.in-thread main.wrap{min-height:calc(var(--vvh,100dvh) - 57px);padding-bottom:var(--kb,0px)}
+body.kb.in-thread .composer2{bottom:var(--kb,0px)}
+
+/* the colour the paid tick and the "good" notes were always meant to have */
+:root{--good:var(--green)}

@@ -49,7 +49,7 @@
         '\u2019s app <button class="lnk" data-act="as-off">Stop</button></div>'
       : '';
   }
-  function show(html) { view.innerHTML = asBar() + html; keepSave(); }
+  function show(html) { view.innerHTML = asBar() + html; keepSave(); threadFit(); }
   function loading(what) {
     show('<div class="empty">Loading ' + esc(what || '') + '&hellip;</div>');
   }
@@ -696,7 +696,9 @@
   /* The receipt goes out by itself. He takes the money, and the customer has
      the receipt in her inbox before he is back in the van — nobody has to
      remember to press anything. */
-  function rcptEmailHtml(link) {
+  function invNow() { return INV; }
+  function rcptEmailHtml(link, src) {
+    var INV = src || invNow();
     var RUST = '#b3541e';
     function m(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
     var rows = (INV.items || []).filter(function (i) { return i.what || Number(i.price); });
@@ -729,7 +731,8 @@
     return h + '</div>';
   }
 
-  function rcptAutoSend(share) {
+  function rcptAutoSend(share, src, done) {
+    var INV = src || invNow();
     var to = String(INV.email || '').trim();
     if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to) || !share) return;
     var link = rcptLink(share);
@@ -743,14 +746,15 @@
         subject: 'Your receipt from AIO Pro Chimney',
         message: 'Hello ' + firstName(INV.name) + ',\n\nThank you. Your payment of ' + money(INV.paid) +
           ' has been received. Your receipt:\n' + link + '\n\nRefael Maman\nAIO Pro Chimney',
-        html: rcptEmailHtml(link), noPdf: true
+        html: rcptEmailHtml(link, INV), noPdf: true
       })
     }).then(function (r) { return r.json(); }).then(function (j) {
       INV.rcptSent = !!(j && j.ok);
       INV.rcptErr = (j && j.ok) ? '' : ((j && j.error) || 'the mailer did not answer');
-      if (state.tab === 'pay') invScreen();
+      if (done) done(); else if (state.tab === 'pay') invScreen();
     }).catch(function (e) {
       INV.rcptErr = e.message;
+      if (done) done();
     });
   }
 
@@ -1067,34 +1071,26 @@
       }).catch(gate);
   }
 
-  /* ---------- closing form ---------- */
-  /* A closing is one of two things. Paid in full: it goes on the weekly
-     report. Or a deposit: the job is open, it carries its full price and
-     what is in so far, and it waits under Open jobs until the rest is paid -
-     that day the same closing is finished, and only then does it earn. */
-  var CLOSE = { edit: null, doc: null };
+  /* ---------- taking the money ----------
+     One way in for every payment: a deposit on an estimate, the rest of an
+     open job, or a job closed on the spot. It runs the way a card terminal
+     does - what he is paying, a tip if he wants to leave one, how he pays,
+     one screen to check it, then the charge. The closing is written the
+     moment the money is in. What the weekly report needs is asked after the
+     customer has paid, never before.
+
+     A closing is still one of two things. Paid in full: it goes on the
+     weekly report. Or a deposit: the job is open, it carries its full price
+     and what is in so far, and it waits under Open jobs until the rest is
+     paid - that day the same closing is finished, and only then does it earn. */
+
+  var CHG = null;
 
   /* where the estimate on the screen stands, if it has been saved */
   function estStatusNow() {
     var od = state.openDoc;
     return String((estDraft && estDraft.status) ||
                   (od && estDraft && od.id === estDraft.id ? od.status : '') || '');
-  }
-
-  function closeMode() {
-    var st = (document.getElementById('c_status') || {}).value;
-    var w = document.getElementById('c_totalw'), lab = document.getElementById('c_colllab');
-    if (w) w.style.display = st === 'deposit' ? '' : 'none';
-    if (lab) lab.textContent = st === 'deposit' ? 'Deposit taken' : 'Collected';
-  }
-
-  function closeFill(vals) {
-    Object.keys(vals).forEach(function (id) {
-      var e = document.getElementById(id);
-      if (e && vals[id] != null) e.value = vals[id];
-    });
-    closeMode();
-    payBlock();
   }
 
   function payWay(m) {
@@ -1106,146 +1102,929 @@
     return m ? 'other' : '';
   }
 
-  /* From an estimate: the deposit is taken and the job moves to Open jobs. */
-  function depositFrom(d) {
-    closingForm();
-    CLOSE.doc = d.id || null;
-    titleEl.textContent = 'Take a deposit';
-    closeFill({ c_cust: d.customer || '', c_addr: d.address || '', c_status: 'deposit',
-                c_total: Number(d.total) > 0 ? d.total : '',
-                c_note: d.number ? 'Deposit on estimate ' + d.number : '' });
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+  /* Square's cut, worked out so that what lands in the account is exactly
+     the price of the work. A card tapped on the phone costs less than one
+     typed into a page, so the two are kept apart. */
+  var SQ_RATE = { tap: [0.026, 0.15], link: [0.033, 0.30] };
+  function sqFee(base, how) {
+    var r = SQ_RATE[how || 'link'];
+    if (!(base > 0)) return 0;
+    return r2((base + r[1]) / (1 - r[0]) - base);
   }
 
-  /* From Open jobs: the rest came in. The same closing is finished, dated
-     the day it was paid in full, with the deposit as the second way he paid. */
+  var WAYS = [
+    { k: 'tap',   t: 'Tap the card',            s: 'On this phone, through the Square app', rate: '2.6% + 15¢', card: 'tap' },
+    { k: 'here',  t: 'Card on this phone',      s: 'He types the card, or Apple Pay / Google Pay', rate: '3.3% + 30¢', card: 'link' },
+    { k: 'send',  t: 'Send him a payment link', s: 'He pays from his own phone', rate: '3.3% + 30¢', card: 'link' },
+    { k: 'cash',  t: 'Cash' },
+    { k: 'check', t: 'Check' },
+    { k: 'zelle', t: 'Zelle' },
+    { k: 'other', t: 'Another way' }
+  ];
+  function wayOf(k) { for (var i = 0; i < WAYS.length; i++) { if (WAYS[i].k === k) return WAYS[i]; } return null; }
+  function wayMethod(k) { var w = wayOf(k); return w ? (w.card ? 'card' : w.k) : ''; }
+  var WAY_SAY = { tap: 'card, tapped', here: 'card', send: 'card, by link', cash: 'cash', check: 'check', zelle: 'Zelle', other: '' };
+  var WAY_RCPT = { tap: 'Card (Square)', here: 'Card (Square)', send: 'Card (Square)', cash: 'Cash', check: 'Check', zelle: 'Zelle', other: '' };
+
+  function sqPhone() {
+    var ua = navigator.userAgent || '';
+    if (/Android/i.test(ua)) return 'android';
+    if (/iPad|iPhone|iPod/.test(ua)) return 'ios';
+    /* an iPad on recent iOS calls itself a Mac; the touch count tells them apart */
+    if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) return 'ios';
+    return '';
+  }
+
+  function newId() {
+    try { if (window.crypto && crypto.randomUUID) return crypto.randomUUID(); } catch (e) {}
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      var r = Math.random() * 16 | 0;
+      return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+    });
+  }
+
+  function chgNew(o) {
+    var fee = false;
+    try { fee = localStorage.getItem('aio2.cardfee') === '1'; } catch (e) {}
+    CHG = { kind: 'job', doc: null, number: '', edit: null, person: window.AS_PERSON || '',
+            cust: '', addr: '', phone: '', email: '',
+            total: '', before: 0, beforeWay: '', tipBefore: 0,
+            mode: 'full', unit: 'pct', pct: 50, part: '',
+            tip: 0, tipOther: false, askTip: false, way: '', fee: fee,
+            step: 'amount', msg: '', busy: false, newId: newId(),
+            det: { parts: '', payer: '', src: 'aio', cashin: '', note: '' } };
+    Object.keys(o || {}).forEach(function (k) { CHG[k] = o[k]; });
+    chgTicket();
+    return CHG;
+  }
+
+  /* Where the job came from is written on the ticket, so nobody is asked.
+     If this payment is for the job he is standing on - the same address, or
+     failing that the same name - the closing is tied to that ticket and
+     takes its source from it. */
+  function chgTicket() {
+    var j = state.onJob, e = CHG.edit;
+    if (e && e.job_id) { CHG.srcAuto = true; return; }      /* an open job already tied to its ticket */
+    if (!j || !j.id) return;
+    function n(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+    var same = (n(j.address) && n(j.address) === n(CHG.addr)) ||
+               (!n(CHG.addr) && n(j.customer_name) && n(j.customer_name) === n(CHG.cust));
+    if (CHG.kind === 'job' && !CHG.cust && !CHG.addr) same = false;
+    if (!same) return;
+    CHG.job = { id: j.id, co: j.source_company || '' };
+    CHG.det.src = j.source_company ? 'supplier' : 'aio';
+    CHG.srcAuto = true;
+  }
+
+  /* From an estimate: a deposit, or all of it. */
+  function depositFrom(d) {
+    chgNew({ kind: 'est', doc: d.id || null, number: d.number || '',
+             cust: d.customer || '', addr: d.address || '', phone: d.phone || '', email: d.email || '',
+             total: Number(d.total) > 0 ? r2(d.total) : '', mode: 'part' });
+    chgShow();
+  }
+
+  /* From Open jobs: the rest came in, or another part of it. The same closing
+     is finished, dated the day it was paid in full, with the deposit as the
+     second way he paid. */
   function openClose(row) {
-    closingForm();
-    CLOSE.edit = row;
-    titleEl.textContent = 'Close an open job';
     var total = Number(row.job_total) || 0, dep = Number(row.collected) || 0;
-    closeFill({ c_cust: row.customer || '', c_addr: row.address || '', c_day: today(),
-                c_status: 'paid', c_total: total || '',
-                c_coll: total > 0 ? total : (dep || ''),
-                c_amt2: dep > 0 && total > dep ? dep : '',
-                c_method2: dep > 0 && total > dep ? payWay(row.method) : '',
-                c_tip: Number(row.tip) || '', c_parts: Number(row.parts_amount) || '',
-                c_payer: row.parts_paid_by || '', c_src: row.job_source || 'aio',
-                c_cashin: Number(row.cash_in) || '', c_note: row.note || '' });
-    var top = document.getElementById('c_openinfo');
-    if (top) {
-      top.style.display = '';
-      top.innerHTML = '<b>' + esc(row.customer || 'Open job') + '</b>' +
-        '<div class="s">' + (total > 0 ? 'The job is ' + money(total) + '. ' : '') +
-        (dep > 0 ? money(dep) + ' is already in as the deposit' +
-          (total > dep ? ', so ' + money(total - dep) + ' is left to take. ' : '. ') : '') +
-        'Put in how the rest was paid and save. If he only paid another part, switch it back to &ldquo;Deposit only&rdquo; ' +
-        'and write the new amount that is in.</div>';
+    chgNew({ kind: 'open', edit: row, cust: row.customer || '', addr: row.address || '',
+             total: total || '', before: dep, beforeWay: payWay(row.method),
+             tipBefore: Number(row.tip) || 0, mode: 'full',
+             det: { parts: Number(row.parts_amount) || '', payer: row.parts_paid_by || '',
+                    src: row.job_source || 'aio', cashin: Number(row.cash_in) || '', note: row.note || '' } });
+    chgShow();
+  }
+
+  /* A job closed on the spot, with no paper behind it. */
+  function closingForm(o) {
+    o = o || {};
+    chgNew({ kind: 'job', cust: o.cust || '', addr: o.addr || '', phone: o.phone || '', email: o.email || '' });
+    chgShow();
+  }
+
+  /* The money is already in - an invoice paid a minute ago. Only the closing
+     is left to write. */
+  function closePaid(o) {
+    chgNew({ kind: 'job', cust: o.cust || '', addr: o.addr || '', phone: o.phone || '', email: o.email || '',
+             total: r2(o.amount), mode: 'full', way: o.way || 'other' });
+    CHG.det.note = o.note || '';
+    CHG.noRcpt = true;
+    CHG.paid = { amount: r2(o.amount), base: r2(o.amount), tip: 0, fee: 0, way: CHG.way, at: Date.now() };
+    CHG.step = 'done';
+    chgSave();
+    chgShow();
+  }
+
+  /* ----- the sums ----- */
+  function chgDue() {            /* what is still owed on the job before this payment */
+    var t = Number(CHG.total) || 0, b = Number(CHG.before) || 0;
+    return t > b ? r2(t - b) : 0;
+  }
+  function chgBase() {           /* the work being paid for now, before tip and fee */
+    if (CHG.mode === 'full') return chgDue();
+    if (CHG.mode !== 'part') return 0;
+    if (CHG.unit === 'pct') return r2((Number(CHG.total) || 0) * (Number(CHG.pct) || 0) / 100);
+    return r2(CHG.part);
+  }
+  function chgTip() { return (CHG.mode === 'full' || CHG.mode === 'part') ? Math.max(0, r2(CHG.tip)) : 0; }
+  function chgFee() {
+    var w = wayOf(CHG.way);
+    if (!w || !w.card || !CHG.fee) return 0;
+    return sqFee(r2(chgBase() + chgTip()), w.card);
+  }
+  function chgCharge() { return r2(chgBase() + chgTip() + chgFee()); }
+  function chgLeft() { var l = r2(chgDue() - chgBase()); return l > 0 ? l : 0; }
+
+  function chgSeq() {
+    if (!(chgBase() > 0) && CHG.mode === 'full' && Number(CHG.before) > 0) return ['amount', 'review'];
+    var q = ['amount'];
+    if (CHG.mode === 'full' || chgTip() > 0 || CHG.step === 'tip') q.push('tip');
+    q.push('pay', 'review');
+    return q;
+  }
+
+  /* what the line is called - on the review, on Square's page and on the receipt */
+  function chgItemName() {
+    var before = Number(CHG.before) > 0, est = CHG.number ? 'estimate ' + CHG.number : '';
+    if (CHG.mode === 'part') return (before ? 'Part payment' : 'Deposit') + (est ? ' — ' + est : '');
+    if (before) return 'Balance' + (est ? ' — ' + est : '');
+    return est ? 'Estimate ' + CHG.number : 'Chimney work';
+  }
+  function chgLabel() {
+    var before = Number(CHG.before) > 0;
+    if (CHG.mode === 'part') {
+      return (before ? 'Part payment' : 'Deposit') +
+        (CHG.unit === 'pct' && CHG.pct ? ' · ' + CHG.pct + '% of ' + money(CHG.total) : '');
+    }
+    return before ? 'Balance' : (CHG.number ? 'Estimate ' + CHG.number : 'The work');
+  }
+  function chgLines() {
+    var L = [[chgLabel(), chgBase()]], t = chgTip(), f = chgFee();
+    if (t > 0) L.push(['Tip', t]);
+    if (f > 0) L.push(['Card processing fee', f]);
+    return L;
+  }
+
+  /* ----- the screens ----- */
+  var CHG_NAMES = { amount: 'Amount', tip: 'Tip', pay: 'Payment', review: 'Review' };
+
+  function chgShow() {
+    if (!CHG) { render(); return; }
+    mark('charge');
+    var s = CHG.step;
+    titleEl.textContent = s === 'done' ? 'Payment received'
+      : (s === 'wait' ? 'Payment link' : (CHG.kind === 'job' ? 'Close a job' : 'Take payment'));
+    if (s === 'tip') chgTipScreen();
+    else if (s === 'pay') chgPayScreen();
+    else if (s === 'review') chgReviewScreen();
+    else if (s === 'wait') chgWaitScreen();
+    else if (s === 'done') chgDoneScreen();
+    else chgAmountScreen();
+  }
+
+  function chgTop() {
+    var q = chgSeq(), at = q.indexOf(CHG.step), h = '<div class="chg-steps" id="g_step">';
+    q.forEach(function (k, i) {
+      h += '<span class="' + (i === at ? 'on' : (i < at ? 'done' : '')) + '"><i>' +
+           (i < at ? '✓' : (i + 1)) + '</i>' + CHG_NAMES[k] + '</span>';
+    });
+    return h + '</div>';
+  }
+  function chgWho() {
+    var bits = [];
+    if (CHG.addr) bits.push(esc(CHG.addr));
+    if (CHG.number) bits.push('Estimate ' + esc(CHG.number));
+    return '<div class="chg-who"><div class="t ellipsis">' + esc(CHG.cust || 'Customer') + '</div>' +
+           (bits.length ? '<div class="s ellipsis">' + bits.join(' · ') + '</div>' : '') + '</div>';
+  }
+  function chgPick(mode, title, sub) {
+    return '<button class="chg-pick' + (CHG.mode === mode ? ' on' : '') + '" data-act="chg-mode" data-m="' + mode + '">' +
+      '<i></i><span class="grow"><b>' + title + '</b>' + (sub ? '<small>' + sub + '</small>' : '') + '</span></button>';
+  }
+  function chgPartSum() {
+    var b = chgBase(), total = Number(CHG.total) || 0;
+    if (!(total > 0)) return 'Put in the price of the job first.';
+    if (!(b > 0)) return 'How much is he paying now?';
+    return '<b>' + money(b) + '</b> now · ' + money(chgLeft()) + ' stays open';
+  }
+  function chgMsg() { return '<div class="chg-msg" id="g_msg">' + esc(CHG.msg || '') + '</div>'; }
+
+  function chgAmountScreen() {
+    var job = CHG.kind === 'job', before = Number(CHG.before) || 0;
+    var h = chgTop();
+    if (job) {
+      h += '<div class="card">' +
+        '<label class="f" style="margin-top:0"><span>Customer</span><input id="g_cust" type="text" value="' + esc(CHG.cust) + '"></label>' +
+        '<label class="f"><span>Address</span><input id="g_addr" type="text" value="' + esc(CHG.addr) + '"></label></div>';
+    } else h += chgWho();
+
+    h += '<div class="card">' +
+      '<label class="f" style="margin-top:0"><span>' + (job ? 'Price of the job' : 'Job total') + '</span>' +
+        '<div class="chg-money"><b>$</b><input id="g_total" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="' +
+        esc(CHG.total || '') + '"></div></label>' +
+      (before > 0
+        ? '<div class="chg-line"><span>Already paid' + (CHG.beforeWay ? ' · ' + esc(CHG.beforeWay) : '') + '</span><b>' + money(before) + '</b></div>' +
+          '<div class="chg-line strong"><span>Still to pay</span><b id="g_due">' + money(chgDue()) + '</b></div>'
+        : '') +
+      '</div>';
+
+    h += '<div class="hd">What is he paying now</div>' +
+      chgPick('full', before > 0 ? 'The rest of it' : 'The full amount', '<span id="g_fullamt">' + money(chgDue()) + '</span>') +
+      chgPick('part', before > 0 ? 'Another part of it' : 'A deposit',
+              before > 0 ? 'The job stays open' : 'The job moves to Open jobs until the rest is paid');
+    if (CHG.mode === 'part') {
+      h += '<div class="card chg-part">' +
+        '<div class="seg"><button class="' + (CHG.unit === 'pct' ? 'on' : '') + '" data-act="chg-unit" data-u="pct">Percent</button>' +
+        '<button class="' + (CHG.unit === 'amt' ? 'on' : '') + '" data-act="chg-unit" data-u="amt">Amount</button></div>';
+      if (CHG.unit === 'pct') {
+        h += '<div class="chips chg-chips">';
+        [25, 30, 50].forEach(function (p) {
+          h += '<button class="chip' + (Number(CHG.pct) === p ? ' on' : '') + '" data-act="chg-pct" data-p="' + p + '">' + p + '%</button>';
+        });
+        h += '</div><label class="f" style="margin-top:0"><span>Or another percent</span>' +
+          '<div class="chg-money"><input id="g_pct" type="number" inputmode="decimal" step="1" min="1" max="99" value="' +
+          esc(CHG.pct || '') + '"><b>%</b></div></label>';
+      } else {
+        h += '<label class="f" style="margin-top:0"><span>' + (before > 0 ? 'Paying now' : 'Deposit') + '</span>' +
+          '<div class="chg-money"><b>$</b><input id="g_part" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="' +
+          esc(CHG.part || '') + '"></div></label>';
+      }
+      h += '<div class="chg-sum" id="g_partsum">' + chgPartSum() + '</div></div>';
+    }
+    if (job) {
+      h += chgPick('zero', 'Nothing was collected', 'No charge on this one') +
+           chgPick('cancelled', 'The job was cancelled', '');
+      if (CHG.mode === 'zero' || CHG.mode === 'cancelled') {
+        h += '<div class="card"><label class="f" style="margin-top:0"><span>Note</span><textarea id="g_note">' +
+             esc(CHG.det.note || '') + '</textarea></label></div>';
+      }
+    }
+    h += chgMsg() + '<div class="actions"><button class="btn primary" data-act="chg-next"' + (CHG.busy ? ' disabled' : '') + '>' +
+      (CHG.busy ? 'Saving…' : (CHG.mode === 'zero' || CHG.mode === 'cancelled' ? 'Save it' : 'Continue')) + '</button>' +
+      '<button class="btn ghost" data-act="back">Cancel</button></div>';
+    show(h);
+  }
+
+  /* The tip is its own screen, turned to the customer, so nobody has to ask
+     for it out loud - and it stays its own line all the way to the receipt. */
+  function chgTipChoices() {
+    var b = chgBase();
+    if (b > 0 && b <= 400) {
+      return [10, 15, 20].map(function (p) { return { label: p + '%', amt: Math.max(1, Math.round(b * p / 100)), pct: true }; });
+    }
+    return [20, 50, 100].map(function (a) { return { label: '$' + a, amt: a }; });
+  }
+  function chgTipLine() {
+    var t = chgTip();
+    return t > 0 ? 'The work ' + money(chgBase()) + ' + <b>tip ' + money(t) + '</b> = ' + money(r2(chgBase() + t))
+                 : 'No tip added';
+  }
+  function chgTipScreen() {
+    var tip = chgTip(), h = chgTop() +
+      '<div class="chg-ask"><div class="q">Would you like to add a tip?</div>' +
+      '<div class="s">' + money(chgBase()) + ' for the work' + (CHG.cust ? ' · ' + esc(CHG.cust) : '') + '</div></div>' +
+      '<div class="chg-tips">';
+    chgTipChoices().forEach(function (c) {
+      h += '<button class="chg-tip' + (!CHG.tipOther && tip === c.amt ? ' on' : '') + '" data-act="chg-tip" data-a="' + c.amt + '">' +
+           '<b>' + c.label + '</b>' + (c.pct ? '<small>' + money(c.amt) + '</small>' : '') + '</button>';
+    });
+    h += '</div>' +
+      '<button class="chg-pick' + (!CHG.tipOther && !(tip > 0) ? ' on' : '') + '" data-act="chg-tip" data-a="0"><i></i>' +
+        '<span class="grow"><b>No tip</b></span></button>' +
+      '<button class="chg-pick' + (CHG.tipOther ? ' on' : '') + '" data-act="chg-tipother"><i></i>' +
+        '<span class="grow"><b>Another amount</b></span></button>';
+    if (CHG.tipOther) {
+      h += '<div class="card"><label class="f" style="margin-top:0"><span>Tip</span><div class="chg-money"><b>$</b>' +
+        '<input id="g_tipother" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="' + esc(tip || '') + '"></div></label></div>';
+    }
+    h += '<div class="chg-sum" id="g_tipline">' + chgTipLine() + '</div>' +
+      '<div class="actions"><button class="btn primary" data-act="chg-next">Continue</button>' +
+      '<button class="btn ghost" data-act="chg-back">Back</button></div>';
+    show(h);
+  }
+
+  function chgPayScreen() {
+    var phone = sqPhone(), sub = r2(chgBase() + chgTip());
+    var h = chgTop() + chgWho() +
+      '<div class="chg-total"><span>' + esc(chgLabel()) + '</span><b>' + money(sub) + '</b>' +
+      (chgTip() > 0 ? '<small>' + money(chgBase()) + ' + ' + money(chgTip()) + ' tip</small>' : '') + '</div>' +
+      '<div class="hd">How is he paying</div>';
+    WAYS.forEach(function (w) {
+      if (w.k === 'tap' && !phone) return;
+      var off = (w.k === 'here' || w.k === 'send') && SQ.on === false;
+      h += '<button class="chg-pick way' + (CHG.way === w.k ? ' on' : '') + (off ? ' off' : '') + '" data-act="chg-way" data-w="' + w.k + '"' +
+        (off ? ' disabled' : '') + '><i></i><span class="grow"><b>' + w.t + '</b>' +
+        (off ? '<small>Square is not connected yet. Refael connects it once under The business.</small>'
+             : (w.s ? '<small>' + w.s + '</small>' : '')) + '</span>' +
+        (w.rate ? '<em>' + w.rate + '</em>' : '') + '</button>';
+    });
+    var cw = wayOf(CHG.way);
+    if (cw && cw.card) {
+      h += '<label class="chg-switch"><input type="checkbox" id="g_fee"' + (CHG.fee ? ' checked' : '') + '>' +
+        '<span class="grow"><b>Add the card fee to his total</b><small id="g_feesay">' + money(sqFee(sub, cw.card)) +
+        ' — what Square keeps, so the full price reaches you</small></span></label>';
+    }
+    h += chgMsg() + '<div class="actions"><button class="btn primary" data-act="chg-next">Continue</button>' +
+      '<button class="btn ghost" data-act="chg-back">Back</button></div>';
+    show(h);
+    if (SQ.on === null) {
+      API.squareStatus().then(function (r) {
+        SQ.on = !!(r && r.connected);
+        if (SQ.on === false && CHG && CHG.step === 'pay') chgShow();
+      }).catch(function () {});
     }
   }
 
-  function closingForm() {
-    CLOSE = { edit: null, doc: null };
-    titleEl.textContent = 'Close a job';
-    show('<div class="card good-note" id="c_openinfo" style="display:none"></div>' +
-      '<div class="card">' +
-      '<label class="f"><span>Customer</span><input id="c_cust" type="text"></label>' +
-      '<label class="f"><span>Address</span><input id="c_addr" type="text"></label>' +
-      '<label class="f"><span>Day</span><input id="c_day" type="date" value="' + today() + '"></label>' +
-      '<label class="f"><span>How did it end</span><select id="c_status">' +
-        '<option value="paid">Paid in full</option>' +
-        '<option value="deposit">Deposit only &mdash; job still open</option>' +
-        '<option value="zero">Nothing collected</option>' +
-        '<option value="cancelled">Cancelled</option>' +
-      '</select></label>' +
-      '<div id="c_totalw" style="display:none">' +
-        '<label class="f"><span>The whole job (full price)</span><input id="c_total" type="number" inputmode="decimal" step="0.01"></label>' +
-        '<div class="s" style="margin:-2px 2px 8px">It waits under Open jobs. It reaches the weekly report on the day the full amount is in.</div>' +
-      '</div>' +
-      '<label class="f"><span id="c_colllab">Collected</span><input id="c_coll" type="number" inputmode="decimal" step="0.01"></label>' +
-      '<label class="f"><span>Paid by</span><select id="c_method">' +
-        '<option value="">&mdash;</option><option value="cash">Cash</option><option value="check">Check</option>' +
-        '<option value="card">Card</option><option value="zelle">Zelle</option><option value="other">Other</option>' +
-      '</select></label>' +
-      '<div id="c_pay"></div>' +
-      '<div class="hd2">If they paid in two ways</div>' +
-      '<div class="btns2">' +
-        '<label class="f" style="margin:0"><span>Second amount</span><input id="c_amt2" type="number" inputmode="decimal" step="0.01"></label>' +
-        '<label class="f" style="margin:0"><span>Paid by</span><select id="c_method2">' +
-          '<option value="">&mdash;</option><option value="cash">Cash</option><option value="check">Check</option>' +
-          '<option value="card">Card</option><option value="zelle">Zelle</option><option value="other">Other</option>' +
-        '</select></label>' +
-      '</div>' +
-      '<label class="f"><span>Tip</span><input id="c_tip" type="number" inputmode="decimal" step="0.01"></label>' +
-      '<label class="f"><span>Parts</span><input id="c_parts" type="number" inputmode="decimal" step="0.01"></label>' +
-      '<label class="f"><span>Who paid for the parts</span><select id="c_payer">' +
-        '<option value="">&mdash;</option><option value="office">The company</option>' +
-        '<option value="tech">I did, out of pocket</option></select></label>' +
-      '<label class="f"><span>Where the job came from</span><select id="c_src">' +
-        '<option value="aio">Our own lead</option><option value="supplier">A dispatcher</option>' +
-      '</select></label>' +
-      '<label class="f"><span>Cash already handed to the office</span><input id="c_cashin" type="number" inputmode="decimal" step="0.01"></label>' +
-      '<label class="f"><span>Note</span><textarea id="c_note"></textarea></label>' +
-      '<div style="height:16px"></div>' +
-      '<button class="btn primary" data-act="saveclosing">Save this closing</button>' +
-      '<button class="btn ghost" data-act="back">Cancel</button>' +
-      '</div>');
+  function chgGoLabel() {
+    var a = money(chgCharge()), b = money(r2(chgBase() + chgTip()));
+    if (CHG.busy) return 'Asking Square…';
+    if (!(chgBase() > 0)) return 'Close the job';
+    return { tap: 'Charge ' + a + ' · tap the card', here: 'Charge ' + a + ' · open the card page',
+             send: 'Make the payment link · ' + a, cash: 'He paid ' + b + ' in cash',
+             check: 'He paid ' + b + ' by check', zelle: 'He paid ' + b + ' by Zelle' }[CHG.way] || ('He paid ' + b);
   }
 
+  function chgReviewScreen() {
+    var w = wayOf(CHG.way), left = chgLeft(), nothing = !(chgBase() > 0);
+    function row(a, b, cls) { return '<div class="ln' + (cls ? ' ' + cls : '') + '"><span>' + a + '</span><b>' + b + '</b></div>'; }
+    var h = chgTop() + '<div class="chg-bill">' +
+      '<div class="who"><b>' + esc(CHG.cust || 'Customer') + '</b>' + (CHG.addr ? '<span>' + esc(CHG.addr) + '</span>' : '') + '</div>';
+    if (Number(CHG.before) > 0) {
+      h += row('Job total', money(CHG.total), 'quiet') + row('Already paid', '− ' + money(CHG.before), 'quiet');
+    }
+    if (!nothing) chgLines().forEach(function (l) { h += row(esc(l[0]), money(l[1]), l[0] === 'Tip' ? 'tip' : ''); });
+    h += '<div class="tot"><span>' + (w && w.card ? 'Total on the card' : 'Total now') + '</span><b>' + money(chgCharge()) + '</b></div>' +
+      '<div class="after">' + (nothing ? 'Nothing more to take. Closing it puts the job on the weekly report.'
+        : (left > 0 ? money(left) + ' stays open on the job after this.' : 'This pays the job in full.')) + '</div>';
+    if (w && !nothing) {
+      h += '<div class="how"><span>Paying by</span><b>' + esc(w.t) + '</b>' +
+           '<button class="lnk" data-act="chg-goto" data-s="pay">Change</button></div>';
+    }
+    h += '</div>';
+    if (!nothing && !(chgTip() > 0)) {
+      h += '<div class="chg-more"><button class="lnk" data-act="chg-goto" data-s="tip">Add a tip</button>' +
+        (CHG.way === 'send' ? '<label><input type="checkbox" id="g_asktip"' + (CHG.askTip ? ' checked' : '') +
+          '> Let him add a tip himself on the payment page</label>' : '') + '</div>';
+    }
+    h += chgMsg() + '<div class="actions">' +
+      '<button class="btn primary" data-act="chg-go"' + (CHG.busy ? ' disabled' : '') + '>' + chgGoLabel() + '</button>' +
+      (CHG.tapRef ? '<button class="btn" data-act="chg-tapok">The Square app took it — record it</button>' : '') +
+      '<button class="btn ghost" data-act="chg-back">Back</button></div>';
+    show(h);
+  }
 
-  /* ---------- Square: the card, taken here ----------
+  /* ----- moving through it ----- */
+  function chgRead() {
+    if (!CHG) return;
+    function v(id) { var e = document.getElementById(id); return e ? e.value : null; }
+    function c(id) { var e = document.getElementById(id); return e ? !!e.checked : null; }
+    var x;
+    if ((x = v('g_cust')) != null) CHG.cust = x.trim();
+    if ((x = v('g_addr')) != null) CHG.addr = x.trim();
+    if ((x = v('g_total')) != null) CHG.total = x === '' ? '' : r2(x);
+    if ((x = v('g_pct')) != null) CHG.pct = x === '' ? '' : Number(x);
+    if ((x = v('g_part')) != null) CHG.part = x === '' ? '' : r2(x);
+    if ((x = v('g_note')) != null) CHG.det.note = x;
+    if (CHG.tipOther && (x = v('g_tipother')) != null) CHG.tip = r2(x);
+    if ((x = v('g_phone')) != null) CHG.phone = x.trim();
+    if ((x = v('g_email')) != null) CHG.email = x.trim();
+    if ((x = v('g_parts')) != null) CHG.det.parts = x;
+    if ((x = v('g_payer')) != null) CHG.det.payer = x;
+    if ((x = v('g_src')) != null) CHG.det.src = x;
+    if ((x = v('g_cashin')) != null) CHG.det.cashin = x;
+    if ((x = v('g_dnote')) != null) CHG.det.note = x;
+    if ((x = c('g_fee')) != null) {
+      CHG.fee = x;
+      try { localStorage.setItem('aio2.cardfee', x ? '1' : '0'); } catch (e) {}
+    }
+    if ((x = c('g_asktip')) != null) CHG.askTip = x;
+  }
+
+  /* Every figure on the screen follows what he types, as he types it. */
+  function chgLive() {
+    if (!CHG) return;
+    chgRead();
+    function put(id, html) { var e = document.getElementById(id); if (e) e.innerHTML = html; }
+    put('g_due', money(chgDue()));
+    put('g_fullamt', money(chgDue()));
+    put('g_partsum', chgPartSum());
+    put('g_tipline', chgTipLine());
+    var pe = document.getElementById('g_pct');
+    if (pe) {
+      [].forEach.call(document.querySelectorAll('[data-act="chg-pct"]'), function (b) {
+        b.classList.toggle('on', Number(b.getAttribute('data-p')) === Number(pe.value));
+      });
+    }
+    keepSave();
+  }
+
+  function chgCheckAmount() {
+    var total = Number(CHG.total) || 0, before = Number(CHG.before) || 0;
+    if (!CHG.cust && !CHG.addr) return 'Put a name or an address on it.';
+    if (CHG.mode === 'zero' || CHG.mode === 'cancelled') return '';
+    if (!(total > 0)) return CHG.kind === 'job' ? 'Put in the price of the job.' : 'Put in the job total.';
+    if (CHG.mode === 'full') {
+      return total < before ? 'More than that is already in. Check the job total.' : '';
+    }
+    var b = chgBase();
+    if (!(b > 0)) return 'Put in how much he is paying now.';
+    if (r2(before + b) >= total) {
+      return 'That covers the whole job. Choose “' + (before > 0 ? 'The rest of it' : 'The full amount') + '” instead.';
+    }
+    return '';
+  }
+
+  function chgNext() {
+    chgRead(); CHG.msg = '';
+    var s = CHG.step;
+    if (s === 'amount') {
+      var bad = chgCheckAmount();
+      if (bad) { CHG.msg = bad; chgShow(); return; }
+      if (CHG.mode === 'zero' || CHG.mode === 'cancelled') { chgSaveBare(); return; }
+    }
+    if (s === 'pay' && !CHG.way) { CHG.msg = 'Pick how he is paying.'; chgShow(); return; }
+    var q = chgSeq(), i = q.indexOf(s);
+    CHG.step = q[Math.min(q.length - 1, i + 1)];
+    chgShow(); window.scrollTo(0, 0);
+  }
+  function chgBack() {
+    chgRead(); CHG.msg = '';
+    var q = chgSeq(), i = q.indexOf(CHG.step);
+    if (i <= 0) { goBack(); return; }
+    CHG.step = q[i - 1];
+    /* a deposit skips the tip screen on the way back too, unless a tip is on it */
+    if (CHG.step === 'tip' && CHG.mode === 'part' && !(chgTip() > 0)) CHG.step = 'amount';
+    chgShow(); window.scrollTo(0, 0);
+  }
+
+  /* ----- taking it ----- */
+  function chgGo() {
+    if (CHG.busy) return;
+    chgRead(); CHG.msg = '';
+    if (!(chgBase() > 0)) { chgPaid({}); return; }
+    if (CHG.way === 'tap') { chgTap(); return; }
+    if (CHG.way === 'here' || CHG.way === 'send') { chgLink(CHG.way === 'send'); return; }
+    chgPaid({});
+  }
+
+  function chgLink(send) {
+    var amt = chgCharge();
+    CHG.busy = true; chgShow();
+    var name = chgItemName();
+    var lines = chgLines().map(function (l, i) { return { name: i === 0 ? name : l[0], amount: l[1] }; });
+    var meta = null;
+    if (send) { meta = JSON.parse(JSON.stringify(CHG)); meta.busy = false; meta.msg = ''; }
+    API.squareLink(amt, name + (CHG.cust ? ' — ' + CHG.cust : ''), null,
+                   { name: CHG.cust, phone: CHG.phone, email: CHG.email, address: CHG.addr },
+                   { lines: lines, tipping: !!(send && CHG.askTip && !(chgTip() > 0)), meta: meta })
+      .then(function (r) {
+        if (!CHG) return;
+        CHG.busy = false;
+        if (!r || !r.url) { CHG.msg = 'Square did not give a link back.'; chgShow(); return; }
+        CHG.link = { url: r.url, id: r.id || '', order: r.order_id || '', amount: amt, at: Date.now() };
+        if (send) { CHG.step = 'wait'; pendAdd(); WORK.rows = null; WORK.links = null; chgShow(); chgPoll(); return; }
+        SQ.link = r.url; SQ.id = r.id || ''; SQ.amount = amt; SQ.from = 'chg'; SQ.open = true;
+        chgShow(); sqSheet();
+      })
+      .catch(function (e) { if (!CHG) return; CHG.busy = false; CHG.msg = e.message; chgShow(); });
+  }
+
+  /* The card tapped on the phone, through the Square app. It is the cheapest
+     way to take a card. The application id and the address Square returns to
+     are public by design; the access token never comes near this file. */
+  var SQ_APP_ID = 'sq0idp-0mnY-cpV4a6KeurVp3oyGg';
+  var SQ_RETURN = 'https://aiopro1701-del.github.io/aiopro-inspect/v2/';
+
+  function sqTapUrl(amount, note, ref) {
+    var cents = Math.round(Number(amount) * 100);
+    if (!(cents > 0)) return '';
+    var kind = sqPhone();
+    if (kind === 'ios') {
+      return 'square-commerce-v1://payment/create?data=' + encodeURIComponent(JSON.stringify({
+        amount_money: { amount: String(cents), currency_code: 'USD' },
+        callback_url: SQ_RETURN,
+        client_id: SQ_APP_ID,
+        version: '1.3',
+        state: String(ref || ''),
+        notes: String(note || '').slice(0, 500),
+        options: { supported_tender_types: ['CREDIT_CARD'] }
+      }));
+    }
+    if (kind === 'android') {
+      /* browser_fallback_url matters: without it a phone with no Square app
+         lands on a dead link instead of back on this screen. */
+      return 'intent:#Intent;action=com.squareup.pos.action.CHARGE;package=com.squareup;' +
+        'S.browser_fallback_url=' + SQ_RETURN + ';' +
+        'S.com.squareup.pos.WEB_CALLBACK_URI=' + SQ_RETURN + ';' +
+        'S.com.squareup.pos.CLIENT_ID=' + SQ_APP_ID + ';' +
+        'S.com.squareup.pos.API_VERSION=v2.0;' +
+        'i.com.squareup.pos.TOTAL_AMOUNT=' + cents + ';' +
+        'S.com.squareup.pos.CURRENCY_CODE=USD;' +
+        'S.com.squareup.pos.REQUEST_METADATA=' + encodeURIComponent(String(ref || '')) + ';' +
+        'S.com.squareup.pos.TENDER_TYPES=com.squareup.pos.TENDER_CARD,com.squareup.pos.TENDER_CARD_ON_FILE;' +
+        'end';
+    }
+    return '';
+  }
+
+  /* What came back from the Square app. Apple returns one json blob, Android
+     its own parameters one at a time. Both reduce to the same small answer. */
+  function sqReadReturn(search) {
+    var q;
+    try { q = new URLSearchParams(search != null ? search : location.search); } catch (e) { return null; }
+    if (q.get('data')) {
+      var d = null; try { d = JSON.parse(q.get('data')); } catch (e2) { return null; }
+      if (!d) return null;
+      return { ok: d.status === 'ok' && !d.error_code, txn: d.transaction_id || d.client_transaction_id || '',
+               offline: !d.transaction_id, err: d.error_code || '', ref: d.state || '' };
+    }
+    var cid = q.get('com.squareup.pos.CLIENT_TRANSACTION_ID');
+    var sid = q.get('com.squareup.pos.SERVER_TRANSACTION_ID');
+    var er  = q.get('com.squareup.pos.ERROR_CODE');
+    if (cid || sid || er) {
+      return { ok: !er, txn: sid || cid || '', offline: !sid, err: er || '',
+               ref: q.get('com.squareup.pos.REQUEST_METADATA') || '' };
+    }
+    return null;
+  }
+  function sqSay(r) {
+    if (!r) return '';
+    if (r.err === 'payment_canceled' || r.err === 'com.squareup.pos.ERROR_TRANSACTION_CANCELED') return 'The payment was cancelled on the Square app. Nothing was taken.';
+    if (r.err === 'com.squareup.pos.ERROR_NO_NETWORK') return 'The Square app had no connection. Nothing was taken.';
+    if (r.err === 'com.squareup.pos.ERROR_NO_EMPLOYEE_LOGGED_IN') return 'Nobody is signed in to the Square app on this phone.';
+    return 'Square did not take it: ' + (r.err || 'no reason given') + '.';
+  }
+
+  function chgTap() {
+    var amt = chgCharge(), ref = 'c' + Date.now().toString(36);
+    var url = sqTapUrl(amt, chgItemName() + (CHG.cust ? ' - ' + CHG.cust : ''), ref);
+    if (!url) { CHG.msg = 'Tapping a card works on a phone with the Square app on it.'; chgShow(); return; }
+    CHG.tapRef = ref; CHG.tapAmt = amt;
+    CHG.msg = 'Opening the Square app… If nothing opened, the Square app is not on this phone - go back and take it another way.';
+    chgShow();            /* this writes it down before the jump */
+    keepSave();
+    location.href = url;
+  }
+  /* Back from the Square app. It may have brought him back in a fresh page,
+     so what the payment was for is read from what the phone wrote down. */
+  function chgTapBack(r) {
+    if (!CHG) return;
+    CHG.step = 'review'; CHG.busy = false;
+    if (r.ref && CHG.tapRef && r.ref !== CHG.tapRef) {
+      CHG.msg = 'Square came back about a different payment. Check the Square app before you take this one again.';
+      chgShow(); return;
+    }
+    if (r.ok) { chgPaid({ txn: r.txn, offline: r.offline }); return; }
+    CHG.tapRef = '';
+    CHG.msg = sqSay(r);
+    chgShow();
+  }
+
+  /* ----- a link he pays from his own phone ----- */
+  var PEND_KEY = 'aio2.paylinks';
+  function pendAll() { try { return JSON.parse(localStorage.getItem(PEND_KEY) || '[]') || []; } catch (e) { return []; } }
+  function pendPut(l) { try { localStorage.setItem(PEND_KEY, JSON.stringify(l.slice(-30))); } catch (e) {} }
+  function pendAdd() {
+    var L = CHG.link, c = JSON.parse(JSON.stringify(CHG));
+    c.busy = false; c.msg = '';
+    var l = pendAll().filter(function (p) { return p.link_id !== L.id; });
+    l.push({ link_id: L.id, order_id: L.order, url: L.url, amount: L.amount, created_at: new Date().toISOString(), meta: c });
+    pendPut(l);
+  }
+  function pendDrop(id) { pendPut(pendAll().filter(function (p) { return p.link_id !== id; })); }
+  /* the office keeps the list; the phone's own copy is only for when the office cannot be reached */
+  function pendLoad() {
+    return API.payLinks().then(function (l) { return l || []; }).catch(function () { return pendAll(); });
+  }
+  function pendOpen(p) {
+    var m = p.meta || {};
+    CHG = m;
+    CHG.link = { url: p.url, id: p.link_id, order: p.order_id, amount: Number(p.amount) || 0, at: Date.parse(p.created_at) || Date.now() };
+    CHG.step = 'wait'; CHG.busy = false; CHG.msg = '';
+    if (!CHG.det) CHG.det = { parts: '', payer: '', src: 'aio', cashin: '', note: '' };
+    chgShow(); chgPoll();
+  }
+
+  function chgLinkText() {
+    var first = String(CHG.cust || '').trim().split(/\s+/)[0] || '';
+    return (first ? first + ', here' : 'Here') + ' is your secure payment link from AIO Pro Chimney for ' +
+           money((CHG.link || {}).amount) + ': ' + ((CHG.link || {}).url || '');
+  }
+  function chgWaitScreen() {
+    var L = CHG.link || {};
+    var h = '<div class="card paid-card chg-wait"><div class="chg-spin"></div>' +
+      '<div class="paid-big">Waiting for him to pay</div>' +
+      '<div class="paid-sum">' + money(L.amount) + '</div>' +
+      '<div class="s">' + esc(CHG.cust || '') + (CHG.cust ? ' · ' : '') + esc(chgItemName()) + '</div>' +
+      '<div class="s" style="margin-top:8px">' + (CHG.noCheck
+        ? 'Square tells you when it is paid. Then press “He paid” below.'
+        : 'This screen ticks by itself the moment the payment comes in.') + '</div></div>' +
+      '<div class="hd">Send him the link</div><div class="card">' +
+      '<label class="f" style="margin-top:0"><span>His mobile</span><input id="g_phone" type="tel" inputmode="tel" value="' + esc(CHG.phone || '') + '"></label>' +
+      '<button class="btn primary" data-act="chg-text" style="margin-top:14px">Text him the link</button>' +
+      (navigator.share ? '<button class="btn" data-act="chg-share" style="margin-top:10px">Send it another way</button>' : '') +
+      '<button class="btn" data-act="chg-copy" style="margin-top:10px">Copy the link</button></div>' +
+      chgMsg() +
+      '<div class="actions"><button class="btn" data-act="chg-check">Check now</button>' +
+      '<button class="btn" data-act="chg-paidlink">He paid — record it</button>' +
+      '<button class="btn ghost" data-act="chg-leave">Leave it waiting</button>' +
+      '<button class="lnk danger" data-act="chg-drop" style="display:block;margin:16px auto 0">Cancel this link</button></div>';
+    show(h);
+  }
+  var chgPollT = null;
+  function chgPoll(now) {
+    clearTimeout(chgPollT);
+    if (!CHG || CHG.step !== 'wait' || CHG.noCheck) return;
+    chgPollT = setTimeout(function () {
+      if (!CHG || CHG.step !== 'wait') return;
+      if (document.hidden || !document.getElementById('g_phone')) { chgPoll(); return; }
+      var L = CHG.link || {};
+      API.squareCheck(L.order, L.id).then(function (r) {
+        if (!CHG || CHG.step !== 'wait' || (CHG.link || {}).id !== L.id) return;
+        if (r && r.paid) { chgLinkPaid(r); return; }
+        if (now) { CHG.msg = 'Not paid yet.'; var m = document.getElementById('g_msg'); if (m) m.textContent = CHG.msg; }
+        chgPoll();
+      }).catch(function (e) {
+        if (!CHG || CHG.step !== 'wait') return;
+        if (/unknown op/i.test(e.message || '')) { CHG.noCheck = true; chgShow(); return; }
+        if (now) { CHG.msg = e.message; var m2 = document.getElementById('g_msg'); if (m2) m2.textContent = CHG.msg; }
+        chgPoll();
+      });
+    }, now ? 0 : 6000);
+  }
+  /* Paid. Only one phone may write the closing for it, so it is claimed
+     at the office first. */
+  function chgLinkPaid(r) {
+    var L = CHG.link || {};
+    function go() {
+      pendDrop(L.id); WORK.rows = null; WORK.links = null;
+      var extra = r && Number(r.tip) > chgTip() ? r2(r.tip) : 0;
+      if (extra) { CHG.tip = extra; CHG.tipOther = true; }
+      chgPaid({ amount: r && Number(r.total) > 0 ? r2(r.total) : 0 });
+    }
+    API.payLinkDone(L.id, true).then(function (ok) {
+      if (ok === false) {
+        pendDrop(L.id); WORK.rows = null; WORK.links = null;
+        CHG = null; WORK.open = null; WORK.filter = 'open'; state.tab = 'estimates';
+        alert('This payment was already recorded from another phone.');
+        chgHome(); return;
+      }
+      go();
+    }).catch(go);
+  }
+
+  function chgDrop() {
+    var L = CHG.link || {};
+    if (!confirm('Cancel this payment link? He will not be able to pay with it.')) return;
+    API.squareVoid(L.id).catch(function () {});
+    API.payLinkDone(L.id, false).catch(function () {});
+    pendDrop(L.id); WORK.rows = null; WORK.links = null;
+    CHG.link = null; CHG.step = 'review'; CHG.msg = 'The link is cancelled. Nothing was taken.';
+    chgShow();
+  }
+
+  /* ----- paid ----- */
+  function chgPaid(info) {
+    info = info || {};
+    var base = chgBase(), tip = chgTip(), fee = chgFee();
+    var amount = info.amount > 0 ? info.amount : r2(base + tip + fee);
+    CHG.paid = { amount: amount, base: base, tip: tip, fee: fee, way: base > 0 ? CHG.way : '',
+                 txn: info.txn || '', offline: !!info.offline, at: Date.now() };
+    /* the note says what happened, once */
+    var bits = [CHG.det.note || ''], w = wayOf(CHG.paid.way);
+    if (CHG.kind === 'est' && CHG.number) bits.push((CHG.mode === 'part' ? 'Deposit on estimate ' : 'Estimate ') + CHG.number);
+    if (w && w.card) {
+      bits.push('Paid ' + money(amount) + ' on the card through Square' +
+        (CHG.paid.way === 'tap' ? ', tapped' : (CHG.paid.way === 'send' ? ', by payment link' : '')) +
+        (fee > 0 ? ' (card fee ' + money(fee) + ' paid by the customer)' : ''));
+    } else if (CHG.kind === 'open' && CHG.mode === 'part') {
+      bits.push('+ ' + money(base) + (WAY_SAY[CHG.paid.way] ? ' ' + WAY_SAY[CHG.paid.way] : '') + ' on ' + today());
+    }
+    CHG.det.note = bits.filter(Boolean).join(' | ');
+    CHG.step = 'done'; CHG.tapRef = ''; CHG.busy = false; CHG.msg = '';
+    chgSave();
+    chgShow(); window.scrollTo(0, 0);
+  }
+
+  /* What goes to the office. It means exactly what the old closing form
+     meant, field for field - only the way of asking has changed. */
+  function chgPayload() {
+    var p = CHG.paid, ed = CHG.edit, d = CHG.det;
+    var total = Number(CHG.total) || 0, before = Number(CHG.before) || 0;
+    var full = CHG.mode === 'full', m = wayMethod(p.way);
+    if (!CHG.paidDay) CHG.paidDay = full ? today() : ((ed && String(ed.day || '').slice(0, 10)) || today());
+    var o = {
+      customer: CHG.cust, address: CHG.addr, day: CHG.paidDay,
+      status: full ? 'paid' : 'deposit',
+      job_total: total,
+      collected: full ? total : r2(before + p.base),
+      method: (before > 0 && (!full || !(p.base > 0)) && CHG.beforeWay) ? CHG.beforeWay : m,
+      tip: r2((Number(CHG.tipBefore) || 0) + p.tip) || '',
+      parts_amount: d.parts, parts_paid_by: d.payer, job_source: d.src || 'aio',
+      note: d.note || '', amount2: '', method2: '', cash_in: d.cashin
+    };
+    if (full && before > 0 && p.base > 0) { o.amount2 = before; o.method2 = CHG.beforeWay || ''; }
+    if (ed) {
+      /* Finishing an open job changes that same closing. Everything not asked
+         here is carried over as it was, and it stays with the man whose job
+         it is, whoever presses the button. */
+      o.id = ed.id;
+      if (ed.tech_id) o.person_id = ed.tech_id;
+      if (ed.customer_id) o.customer_id = ed.customer_id;
+      if (ed.job_id) o.job_id = ed.job_id;
+      if (ed.pay_rate != null && ed.pay_rate !== '') o.pay_rate = ed.pay_rate;
+      o.sub_amount = ed.sub_amount || 0;
+    } else {
+      o.id = CHG.newId;                               /* the same id every time, so a retry can never write it twice */
+      if (CHG.job && CHG.job.id) o.job_id = CHG.job.id;
+      if (CHG.person) o.person_id = CHG.person;       /* he is in that man's app, so it is that man's closing */
+    }
+    return o;
+  }
+
+  function chgSave(after) {
+    var docId = CHG.doc, full = CHG.mode === 'full', mine = CHG;
+    CHG.saving = true; CHG.saveErr = '';
+    keepSave();
+    API.saveClosing(chgPayload()).then(function () {
+      mine.saving = false; mine.saved = true;
+      WORK.rows = null; WORK.open = null;
+      if (docId && !mine.docDone) {
+        mine.docDone = true;
+        API.docState(docId, full ? 'closed' : 'booked').catch(function () {});
+      }
+      if (after) after();
+      else if (CHG === mine && CHG.step === 'done') chgShow();
+    }).catch(function (e) {
+      mine.saving = false; mine.saveErr = (e && e.message) || 'It did not save.';
+      if (CHG === mine && CHG.step === 'done') chgShow();
+    });
+  }
+
+  /* nothing collected, or cancelled: a closing with no money in it */
+  function chgSaveBare() {
+    var o = { id: CHG.newId, customer: CHG.cust, address: CHG.addr, day: today(), status: CHG.mode,
+              collected: '', job_total: '', method: '', tip: '', parts_amount: '', parts_paid_by: '',
+              job_source: 'aio', note: CHG.det.note || '', amount2: '', method2: '', cash_in: '' };
+    if (CHG.person) o.person_id = CHG.person;
+    CHG.busy = true; chgShow();
+    API.saveClosing(o).then(function () {
+      WORK.rows = null; WORK.open = null; CHG = null;
+      PAY.off = 0; state.tab = 'pay'; chgHome();
+    }).catch(function (e) { CHG.busy = false; CHG.msg = e.message; chgShow(); });
+  }
+
+  function chgHome() {
+    BACK = []; VIEW = { name: 'tab', arg: null }; paintBack();
+    render(); window.scrollTo(0, 0);
+  }
+  function chgFinish() {
+    var full = CHG.mode === 'full';
+    CHG = null;
+    if (full) { PAY.off = 0; state.tab = 'pay'; }
+    else { WORK.filter = 'open'; state.tab = 'estimates'; }
+    chgHome();
+  }
+
+  /* His own receipt, on the company letterhead, saved as a document so it
+     has a number and a link and sits on the customer's file. */
+  function chgRcpt() {
+    chgRead();
+    var p = CHG.paid, mine = CHG;
+    if (!CHG.email && !CHG.phone) { alert('Put his email or his mobile in, and the receipt can go to him.'); return; }
+    var total = Number(CHG.total) || 0, left = CHG.mode === 'full' ? 0 : r2(total - (Number(CHG.before) || 0) - p.base);
+    var lines = [{ title: chgItemName(),
+                   detail: left > 0 ? 'Job total ' + money(total) + '\n' + money(left) + ' still to pay' : '',
+                   price: p.base }];
+    if (p.tip > 0) lines.push({ title: 'Tip', detail: 'Thank you', price: p.tip });
+    if (p.fee > 0) lines.push({ title: 'Card processing', detail: '', price: p.fee });
+    var btn = document.querySelector('[data-act="chg-rcpt"]');
+    if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
+    API.saveDoc({
+      id: (CHG.rcpt && CHG.rcpt.id) || '', kind: 'receipt', title: CHG.cust || '',
+      payload: { customer: { name: CHG.cust, address: CHG.addr, phone: CHG.phone, email: CHG.email },
+                 options: lines, paid: p.amount, method: WAY_RCPT[p.way] || 'Cash',
+                 paidOn: today(), by: (state.me && state.me.name) || '' }
+    }).then(function (r) {
+      mine.rcpt = { id: r.id, share: r.share_id, sent: false, err: '' };
+      WORK.rows = null;
+      var src = { name: mine.cust, email: mine.email, paid: p.amount, method: WAY_RCPT[p.way] || '',
+                  items: lines.map(function (l) { return { what: l.title, price: l.price }; }) };
+      rcptAutoSend(r.share_id, src, function () {
+        mine.rcpt.sent = !!src.rcptSent; mine.rcpt.err = src.rcptErr || '';
+        if (CHG === mine && CHG.step === 'done') { chgRead(); chgShow(); }
+      });
+      if (CHG === mine) chgShow();
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Send him our receipt'; }
+      alert(e.message);
+    });
+  }
+  function chgRcptBlock() {
+    var p = CHG.paid, R = CHG.rcpt;
+    if (!(p.amount > 0) || CHG.noRcpt) return '';
+    var h = '<div class="hd">Receipt for the customer</div><div class="card">';
+    if (R && R.share) {
+      var link = rcptLink(R.share), first = String(CHG.cust || '').trim().split(/\s+/)[0];
+      var text = (first ? first + ', ' : '') + 'thank you — ' + money(p.amount) +
+                 ' received. Here is your receipt from AIO Pro Chimney: ' + link;
+      var mailOk = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(CHG.email || '').trim());
+      h += '<b>Receipt ready</b><div class="s">' +
+        (R.sent ? 'Emailed to ' + esc(CHG.email) + '.'
+          : (R.err ? 'The email did not go: ' + esc(R.err)
+            : (mailOk ? 'Sending it to ' + esc(CHG.email) + '…' : 'No email on it — text him the link.'))) + '</div>' +
+        '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="' + esc(link) + '">Open the receipt</a></div>' +
+        (CHG.phone ? '<a class="btn" style="margin-top:12px" href="sms:' + esc(tel(CHG.phone)) + '?&body=' +
+          encodeURIComponent(text) + '">Text it to him</a>' : '');
+    } else {
+      h += '<div class="btns2">' +
+        '<label class="f" style="margin:0"><span>Email</span><input id="g_email" type="email" inputmode="email" value="' + esc(CHG.email || '') + '"></label>' +
+        '<label class="f" style="margin:0"><span>Mobile</span><input id="g_phone" type="tel" inputmode="tel" value="' + esc(CHG.phone || '') + '"></label></div>' +
+        '<button class="btn" data-act="chg-rcpt" style="margin-top:14px">Send him our receipt</button>';
+    }
+    return h + '</div>';
+  }
+
+  function chgDoneScreen() {
+    var p = CHG.paid, full = CHG.mode === 'full', d = CHG.det;
+    var left = full ? 0 : r2((Number(CHG.total) || 0) - (Number(CHG.before) || 0) - p.base);
+    var how = WAY_SAY[p.way] || '';
+    var h = '<div class="card paid-card"><div class="paid-tick">✓</div>' +
+      '<div class="paid-big">' + (p.amount > 0 ? money(p.amount) + ' paid' : 'Job closed') + '</div>' +
+      (how && p.amount > 0 ? '<div class="paid-sum">by ' + esc(how) + '</div>' : '') +
+      '<div class="s">' + esc(CHG.cust || '') + (CHG.addr ? ' · ' + esc(CHG.addr) : '') + '</div>' +
+      (p.tip > 0 || p.fee > 0 ? '<div class="chg-split">' +
+        '<span>The work <b>' + money(p.base) + '</b></span>' +
+        (p.tip > 0 ? '<span>Tip <b>' + money(p.tip) + '</b></span>' : '') +
+        (p.fee > 0 ? '<span>Card fee <b>' + money(p.fee) + '</b></span>' : '') + '</div>' : '') +
+      (p.offline ? '<div class="s" style="margin-top:8px">Square took it offline. It will show in Square when the phone is back on the network.</div>' : '') +
+      '</div>';
+
+    if (CHG.saving) h += '<div class="card"><div class="s">Writing it down…</div></div>';
+    else if (CHG.saveErr) {
+      h += '<div class="card chg-bad"><b>The money is in, but it is not written down yet.</b>' +
+        '<div class="s">' + esc(CHG.saveErr) + '</div>' +
+        '<button class="btn primary" data-act="chg-resave" style="margin-top:12px">Try again</button></div>';
+    } else {
+      h += '<div class="card good-note"><b>' + (full ? 'Paid in full' : 'The job is open') + '</b><div class="s">' +
+        (full ? 'It is on the weekly report, dated today.'
+              : money(left) + ' is still to take. It waits under Open jobs until the rest is in.') + '</div></div>';
+    }
+
+    h += chgRcptBlock();
+
+    if (full) {
+      var cash = p.way === 'cash' || CHG.beforeWay === 'cash' || Number(d.cashin) > 0;
+      h += '<div class="hd">For the weekly report</div><div class="card">' +
+        '<div class="btns2">' +
+          '<label class="f" style="margin:0"><span>Parts</span><input id="g_parts" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="' + esc(d.parts || '') + '"></label>' +
+          '<label class="f" style="margin:0"><span>Who paid for them</span><select id="g_payer">' +
+            '<option value="">&mdash;</option>' +
+            '<option value="office"' + (d.payer === 'office' ? ' selected' : '') + '>The company</option>' +
+            '<option value="tech"' + (d.payer === 'tech' ? ' selected' : '') + '>I did, out of pocket</option></select></label>' +
+        '</div>' +
+        (CHG.srcAuto
+          ? '<div class="chg-line"><span>Where the job came from</span><b>' +
+              (d.src === 'supplier' ? esc((CHG.job && CHG.job.co) || 'A dispatcher') : 'Our own lead') + '</b></div>' +
+            '<div class="s" style="margin:2px 2px 0">Taken from the ticket.</div>'
+          : '<label class="f"><span>Where the job came from</span><select id="g_src">' +
+              '<option value="aio"' + (d.src !== 'supplier' ? ' selected' : '') + '>Our own lead</option>' +
+              '<option value="supplier"' + (d.src === 'supplier' ? ' selected' : '') + '>A dispatcher</option></select></label>') +
+        (cash ? '<label class="f"><span>Cash already handed to the office</span><input id="g_cashin" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="' + esc(d.cashin || '') + '"></label>' : '') +
+        '<label class="f"><span>Note</span><textarea id="g_dnote">' + esc(d.note || '') + '</textarea></label>' +
+        '</div>';
+    }
+
+    h += '<div class="actions">' +
+      '<button class="btn primary" data-act="chg-finish"' + (CHG.saving ? ' disabled' : '') + '>' + (full ? 'Save and finish' : 'Done') + '</button>' +
+      (!full && CHG.saved ? '<button class="btn" data-act="chg-rest">Take the rest now</button>' : '') +
+      '</div>';
+    show(h);
+  }
+
+  /* A deposit just taken, and he pays the rest on the spot: the open job is
+     picked straight back up. */
+  function chgRest() {
+    var o = chgPayload();
+    openClose({ id: o.id, customer: o.customer, address: o.address, job_total: o.job_total, collected: o.collected,
+                method: o.method, day: o.day, status: 'deposit', tip: o.tip, note: o.note,
+                parts_amount: o.parts_amount, parts_paid_by: o.parts_paid_by, job_source: o.job_source, cash_in: o.cash_in,
+                tech_id: o.person_id || (state.me && state.me.person_id) || '',
+                customer_id: o.customer_id || '', job_id: o.job_id || '',
+                pay_rate: o.pay_rate, sub_amount: o.sub_amount || 0 });
+  }
+
+  /* ---------- Square: the card page, opened over this one ----------
      The page cannot read a card itself, so Square makes a page the customer
-     pays on and we show it over this one. He never leaves the app, and when
-     it is paid the closing fills itself in. The account token stays in the
-     office database - this file is public. */
+     pays on and we show it over this one. He never leaves the app. The
+     account token stays in the office database - this file is public. */
 
   var SQ = { on: null, busy: false, link: '', id: '', amount: 0, open: false, msg: '' };
 
-  function sqFee(base) {   /* what Square keep on a payment link */
-    if (!(base > 0)) return 0;
-    return Math.round((((base + 0.30) / (1 - 0.033)) - base) * 100) / 100;
-  }
-  function sqAmount() {
-    var n = Number((document.getElementById('c_coll') || {}).value || 0);
-    if (!(n > 0)) return 0;
-    var fee = document.getElementById('c_fee');
-    var tip = Number((document.getElementById('c_tip') || {}).value || 0) || 0;
-    var total = n + tip + ((fee && fee.checked) ? sqFee(n) : 0);
-    return Math.round(total * 100) / 100;
-  }
-  function payBlock() {
-    var box = document.getElementById('c_pay');
-    if (!box) return;
-    var m = (document.getElementById('c_method') || {}).value;
-    if (m !== 'card') { box.innerHTML = ''; return; }
-    var amt = sqAmount(), fee = sqFee(Number((document.getElementById('c_coll') || {}).value || 0));
-    var checked = (document.getElementById('c_fee') || {}).checked;
-    box.innerHTML =
-      '<div class="card" style="margin:8px 0">' +
-        (SQ.on === false
-          ? '<div class="s">Square is not connected yet. Refael pastes the token once under The business.</div>'
-          : '<button class="btn primary" data-act="sq-pay"' + (SQ.busy || !amt ? ' disabled' : '') + '>' +
-              (SQ.busy ? 'Asking Square…' : 'Take ' + money(amt) + ' on the card') + '</button>' +
-            (fee ? '<label style="display:flex;align-items:center;gap:9px;margin:12px 2px 0;font-size:14px">' +
-                     '<input type="checkbox" id="c_fee"' + (checked ? ' checked' : '') + ' style="width:18px;height:18px;margin:0;flex:0 0 auto">' +
-                     'He pays the card fee (' + money(fee) + ')</label>' : '') +
-            '<div class="s" style="margin-top:8px">The card page opens over this one. He pays on your phone and you stay here.</div>') +
-        (SQ.msg ? '<div class="s" style="margin-top:8px;color:var(--green-ink)">' + esc(SQ.msg) + '</div>' : '') +
-      '</div>';
-  }
-  function sqPay() {
-    var amt = sqAmount();
-    if (!amt) { alert('Put in what he owes first.'); return; }
-    SQ.busy = true; SQ.msg = ''; payBlock();
-    var who = (document.getElementById('c_cust') || {}).value || '';
-    API.squareLink(amt, 'Chimney work' + (who ? ' — ' + who : ''), null)
-      .then(function (r) {
-        SQ.busy = false;
-        SQ.link = (r && r.url) || ''; SQ.id = (r && r.id) || ''; SQ.amount = amt;
-        if (!SQ.link) { SQ.msg = 'Square did not give a link back.'; payBlock(); return; }
-        SQ.open = true; sqSheet();
-      })
-      .catch(function (e) { SQ.busy = false; SQ.msg = e.message; payBlock(); });
-  }
   function sqSheet() {
     var el = document.getElementById('sqsheet');
     if (!SQ.open) { if (el) el.remove(); return; }
@@ -1268,19 +2047,17 @@
       invScreen();
       return;
     }
-    var m = document.getElementById('c_method'); if (m) m.value = 'card';
-    var note = document.getElementById('c_note');
-    var tag = 'Paid ' + money(SQ.amount) + ' on the card through Square';
-    if (note && String(note.value).indexOf('Square') < 0) {
-      note.value = note.value ? note.value + ' | ' + tag : tag;
-    }
-    SQ.msg = tag + '.';
-    payBlock();
+    SQ.from = null;
+    if (CHG && CHG.step === 'review') chgPaid({});
   }
   function sqFail() {
     SQ.open = false; sqSheet();
-    SQ.msg = 'Nothing was taken. Try again, or take it another way.';
-    payBlock();
+    if (SQ.from === 'invoice') { SQ.from = null; return; }
+    SQ.from = null;
+    if (CHG && CHG.step === 'review') {
+      CHG.msg = 'Nothing was taken. Try again, or take it another way.';
+      chgShow();
+    }
   }
   /* When Square take the card they send the customer to a page of ours
      inside the same frame. That page is on our own origin, so it can speak
@@ -1293,63 +2070,9 @@
   });
 
   function sqCheck() {
-    if (SQ.on !== null) { payBlock(); return; }
-    API.squareStatus().then(function (r) { SQ.on = !!(r && r.connected); payBlock(); })
-      .catch(function () { SQ.on = null; payBlock(); });
-  }
-
-  function saveClosing() {
-    function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
-    var payload = {
-      customer: v('c_cust'), address: v('c_addr'), day: v('c_day'),
-      status: v('c_status'), collected: v('c_coll'), job_total: v('c_coll'),
-      method: v('c_method'), tip: v('c_tip'), parts_amount: v('c_parts'),
-      parts_paid_by: v('c_payer'), job_source: v('c_src'), note: v('c_note'),
-      amount2: v('c_amt2'), method2: v('c_method2'), cash_in: v('c_cashin')
-    };
-    if (!payload.customer && !payload.address) { alert('Put a name or an address on it.'); return; }
-    if (payload.status === 'paid' && !Number(payload.collected)) {
-      alert('A closing that says paid has to say how much.'); return;
-    }
-    var dep = payload.status === 'deposit';
-    if (dep) {
-      payload.job_total = v('c_total');
-      if (!(Number(payload.job_total) > 0)) { alert('Put the full price of the job in.'); return; }
-      if (!(Number(payload.collected) > 0)) { alert('An open job starts with a deposit. Put in what he paid.'); return; }
-      if (Number(payload.collected) >= Number(payload.job_total)) {
-        alert('That covers the whole job. Mark it paid in full instead.'); return;
-      }
-    }
-    /* Finishing an open job changes that same closing. Everything the form
-       does not show is carried over as it was, and it stays with the man
-       whose job it is whoever presses save. */
-    var ed = CLOSE.edit, docId = CLOSE.doc;
-    if (ed) {
-      payload.id = ed.id;
-      if (ed.tech_id) payload.person_id = ed.tech_id;
-      if (ed.customer_id) payload.customer_id = ed.customer_id;
-      if (ed.job_id) payload.job_id = ed.job_id;
-      if (ed.pay_rate != null && ed.pay_rate !== '') payload.pay_rate = ed.pay_rate;
-      payload.sub_amount = ed.sub_amount || 0;
-    } else if (window.AS_PERSON) {
-      payload.person_id = window.AS_PERSON;   /* he is in that man's app, so it is that man's closing */
-    }
-    var btn = document.querySelector('[data-act="saveclosing"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
-    API.saveClosing(payload).then(function () {
-      WORK.rows = null; WORK.open = null;
-      CLOSE = { edit: null, doc: null };
-      if (dep) {
-        if (docId) API.docState(docId, 'booked').catch(function () {});
-        WORK.filter = 'open'; state.tab = 'estimates';
-      } else {
-        PAY.off = 0; state.tab = 'pay';
-      }
-      render();
-    }).catch(function (e) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Save this closing'; }
-      alert(e.message);
-    });
+    if (SQ.on !== null) return;
+    API.squareStatus().then(function (r) { SQ.on = !!(r && r.connected); })
+      .catch(function () { SQ.on = null; });
   }
 
   /* ---------- estimates ----------
@@ -1431,7 +2154,7 @@
         (total ? 'Job ' + estMoney(total) + ' \u00b7 ' : '') + estMoney(dep) + ' in so far</div>' +
       (c.note ? '<div class="s" style="margin-top:4px">' + esc(c.note) + '</div>' : '') +
       '<div class="wfoot"><button class="lnk" data-act="open-close" data-id="' + esc(c.id) +
-        '">The rest is paid \u00b7 close it</button></div>' +
+        '">Take the rest \u00b7 close it</button></div>' +
       '</div>';
   }
 
@@ -1461,7 +2184,12 @@
     var canDep = d.kind === 'estimate' && !/^(booked|closed|lost|dead|cancelled|signed-elsewhere)$/.test(st);
     var foot = (d.share_id ? workFile(d) : '') +
       (canDep ? '<button class="lnk" data-act="dep-doc" data-id="' + esc(d.id) + '"' +
-                (d.share_id ? ' style="margin-left:18px"' : '') + '>Take a deposit \u00b7 open job</button>' : '');
+                (d.share_id ? ' style="margin-left:18px"' : '') + '>Take payment</button>' : '') +
+      ((d.kind === 'inspection' || d.kind === 'report')
+        ? '<button class="lnk" data-act="ins-row" data-k="toest" data-id="' + esc(d.id) + '"' +
+            (d.share_id ? ' style="margin-left:18px"' : '') + '>Estimate from it</button>' +
+          '<button class="lnk" data-act="ins-row" data-k="toinv" data-id="' + esc(d.id) + '" style="margin-left:18px">Invoice</button>'
+        : '');
     return '<div class="card wrow" data-doc="' + esc(d.id) + '">' +
       '<div class="row"><div class="grow">' +
         '<div class="t ellipsis">' + esc(d.customer || d.number || 'Document') + '</div>' +
@@ -1495,6 +2223,13 @@
         return bits.every(function (w) { return hay.indexOf(w) >= 0; });
       });
     }
+    var sdocs = openDocs(rows);
+    var links = (WORK.links || []).filter(function (p) {
+      if (!n) return true;
+      var hay = [(p.meta || {}).cust, (p.meta || {}).addr].join(' ').toLowerCase();
+      return n.split(' ').every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    var waiting = sdocs.length + links.length;
 
     var groups = WORK_KINDS.map(function (g) {
       return { g: g, list: rows.filter(function (d) { return g.match.indexOf(d.kind) >= 0; }) };
@@ -1510,7 +2245,7 @@
       '<button class="chip' + (WORK.filter === 'all' ? ' on' : '') +
       '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>' +
       '<button class="chip' + (WORK.filter === 'open' ? ' on' : '') +
-      '" data-act="wk-filter" data-k="open">Open jobs ' + (open ? open.length : '\u2026') + '</button>';
+      '" data-act="wk-filter" data-k="open">Open jobs ' + (open ? open.length + waiting : '\u2026') + '</button>';
     groups.forEach(function (x) {
       html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') +
         '" data-act="wk-filter" data-k="' + x.g.key + '">' +
@@ -1521,10 +2256,20 @@
     /* Open jobs have a page of their own. */
     if (WORK.filter === 'open') {
       if (!open) html += '<div class="empty">Loading the open jobs\u2026</div>';
-      else if (!open.length) {
+      else if (!open.length && !waiting) {
         html += '<div class="empty">' + (n ? 'Nothing matches that.'
-          : 'No open jobs. A job lands here when a deposit is taken on it.') + '</div>';
+          : 'No open jobs. A job lands here when the customer signs, or when a deposit is taken on it.') + '</div>';
       } else {
+        if (links.length) {
+          html += '<div class="hd">Waiting for payment \u00b7 ' + links.length + '</div>';
+          links.forEach(function (p) { html += linkRow(p); });
+        }
+        if (sdocs.length) {
+          html += '<div class="hd">Signed \u00b7 nothing paid yet \u00b7 ' + sdocs.length + '</div>';
+          sdocs.forEach(function (d) { html += openDocRow(d); });
+        }
+      }
+      if (open && open.length) {
         var owed = 0;
         open.forEach(function (c) {
           var t = Number(c.job_total) || 0, dd = Number(c.collected) || 0;
@@ -1540,10 +2285,10 @@
 
     /* On the main page they are one line at the top, so the papers below
        are not pushed out of sight. */
-    if (WORK.filter === 'all' && open && open.length) {
+    if (WORK.filter === 'all' && open && (open.length + waiting)) {
       html += '<div class="card tap" data-act="wk-filter" data-k="open"><div class="row"><div class="grow">' +
-        '<div class="t">Open jobs \u00b7 ' + open.length + '</div>' +
-        '<div class="s">A deposit is in, the rest is not. Tap to see them.</div></div>' +
+        '<div class="t">Open jobs \u00b7 ' + (open.length + waiting) + '</div>' +
+        '<div class="s">Signed or part paid, with money still to take. Tap to see them.</div></div>' +
         '<span class="pill warn">open</span></div></div>';
     }
 
@@ -1587,6 +2332,14 @@
         if (state.tab === 'estimates' && document.getElementById('e_q')) workDraw();
       }).catch(function () {
         WORK.open = [];
+        if (state.tab === 'estimates' && document.getElementById('e_q')) workDraw();
+      });
+      WORK.links = null;
+      pendLoad().then(function (l) {
+        var who = window.AS_PERSON || '';
+        WORK.links = (l || []).filter(function (p) {
+          return !who || p.person_id === who || (p.meta || {}).person === who;
+        });
         if (state.tab === 'estimates' && document.getElementById('e_q')) workDraw();
       });
       if (isOffice()) {
@@ -1704,7 +2457,7 @@
       h += '<div class="il_bot one"><label><span>Discount ($)</span>' +
            '<input class="e_o_disc" data-o="' + i + '" type="number" inputmode="decimal" step="0.01" value="' +
            esc(o.disc || '') + '"></label></div>';
-      h += '<div class="esttotal"><span>Option total</span><b>' +
+      h += '<div class="esttotal"><span>Option total</span><b data-ot="' + i + '">' +
            estMoney(legacyOptTotal(o, tax)) + '</b></div>';
       h += '</div>';
     });
@@ -1724,7 +2477,7 @@
       '<button class="btn primary" data-act="est-save">Save</button>' +
       (estDraft.id ? '<button class="btn" data-act="est-send">Send it to him to sign</button>' : '') +
       (estDraft.id && !/^(booked|closed|lost)$/.test(estStatusNow())
-        ? '<button class="btn" data-act="dep-doc" data-id="' + esc(estDraft.id) + '">Take a deposit \u00b7 move to open jobs</button>' : '') +
+        ? '<button class="btn" data-act="dep-doc" data-id="' + esc(estDraft.id) + '">Take payment</button>' : '') +
       '<button class="btn ghost" data-act="est-list">Back</button>' +
       '</div>';
     show(h);
@@ -2103,8 +2856,11 @@
       h += '<div class="empty">Nothing was recorded on this one.</div>';
     }
 
+    state.insDoc = insPack(d);
     h += '<div class="actions">' +
       '<button class="btn primary" data-act="est-send-doc">Send it to the customer</button>' +
+      '<button class="btn" data-act="ins-toest">Write an estimate from it</button>' +
+      '<button class="btn" data-act="ins-toinv">Make an invoice from it</button>' +
       '<a class="btn quiet" href="' + esc(estLink(state.sendingDoc)) + '" target="_blank" rel="noopener">See what he sees</a>' +
       '<button class="btn ghost" data-act="est-list">Back</button>' +
       '</div>';
@@ -2539,7 +3295,7 @@
       (d.signature ? '<div class="hd">His signature</div><div class="card"><img class="sigimg" src="' + esc(d.signature) + '" alt="signature"></div>' : '') +
       '<div class="actions">' +
         (/^(booked|closed|lost)$/.test(String(d.status || '')) ? ''
-          : '<button class="btn primary" data-act="dep-doc" data-id="' + esc(d.id) + '">Take a deposit \u00b7 move to open jobs</button>') +
+          : '<button class="btn primary" data-act="dep-doc" data-id="' + esc(d.id) + '">Take payment</button>') +
         '<a class="btn quiet" href="' + esc(estLink(d)) + '" target="_blank" rel="noopener">Open the signed page</a>' +
         '<button class="btn ghost" data-act="est-list">Back</button>' +
       '</div>');
@@ -4060,12 +4816,9 @@
     if (ev.target && /^iv_(name|addr|phone|email)$/.test(ev.target.id || '')) {
       invRead(); keepSave(); return;
     }
-    if (ev.target && /il_(qty|price)/.test(ev.target.className || '')) {
-      try {
-        estDraft = estNormalise(estRead());
-        var et = document.getElementById('e_total');
-        if (et) et.textContent = estMoney(estTotalOf(estDraft));
-      } catch (e) {}
+    if (CHG && ev.target && /^g_/.test(ev.target.id || '')) { chgLive(); return; }
+    if (ev.target && (/il_(qty|price)|e_o_disc/.test(ev.target.className || '') || ev.target.id === 'e_tax')) {
+      estTotalsLive();
       keepSave(); return;
     }
     /* e_q is the search box on My Work, not a field on the estimate form. */
@@ -4114,9 +4867,10 @@
   });
 
   document.addEventListener('change', function (ev) {
-    var id = ev.target && ev.target.id;
-    if (id === 'c_method' || id === 'c_coll' || id === 'c_fee' || id === 'c_tip') payBlock();
-    if (id === 'c_status') closeMode();
+    var t = ev.target, id = t && t.id;
+    if (CHG && id === 'g_fee') { chgRead(); chgShow(); return; }
+    if (CHG && id === 'g_asktip') { chgRead(); keepSave(); return; }
+    if (t && (/il_optional|e_o_disc|il_qty|il_price/.test(t.className || '') || id === 'e_tax')) estTotalsLive();
   });
 
   document.addEventListener('keydown', function (ev) {
@@ -4217,12 +4971,10 @@
     else if (a === 'iv-sent') { INV.sent = true; setTimeout(invScreen, 600); }
     else if (a === 'iv-needphone') alert('Put his number in first and the receipt can go to him.');
     else if (a === 'iv-close') {
-      var iv = INV;
-      closingForm();
-      var f = function (id, v) { var e = document.getElementById(id); if (e) e.value = v; };
-      f('c_cust', iv.name); f('c_addr', iv.address || '');
-      f('c_coll', iv.paid); f('c_method', 'card');
-      f('c_note', 'Paid ' + money(iv.paid) + ' on the card through Square.');
+      var iv = INV, ivw = payWay(iv.method || 'Cash');
+      closePaid({ cust: iv.name, addr: iv.address || '', phone: iv.phone || '', email: iv.email || '',
+                  amount: iv.paid, way: ivw === 'card' ? 'here' : (ivw || 'cash'),
+                  note: ivw === 'card' ? 'Paid ' + money(iv.paid) + ' on the card through Square.' : '' });
     }
     else if (a === 'job-ins') {
       window.INSPECT_META = jobCustomer();
@@ -4236,15 +4988,15 @@
     }
     else if (a === 'job-close') {
       var jc = jobCustomer();
-      closingForm();
-      var cn = document.getElementById('c_cust'); if (cn) cn.value = jc.name;
-      var ca = document.getElementById('c_addr'); if (ca) ca.value = jc.address;
+      closingForm({ cust: jc.name, addr: jc.address, phone: jc.phone });
     }
     else if (a === 'chase-cold') chaseCold();
     else if (a === 'say') { sayClose(); saySheet(act.getAttribute('data-job')); }
     else if (a === 'say-close') sayClose();
-    else if (a === 'sq-pay') sqPay();
-    else if (a === 'sq-close') { SQ.open = false; sqSheet(); payBlock(); }
+    else if (a === 'sq-close') {
+      SQ.open = false; sqSheet();
+      if (SQ.from !== 'invoice' && CHG && CHG.step === 'review') chgShow();
+    }
     else if (a === 'sq-done') sqDone();
     else if (a === 'sq-fail') sqFail();
     else if (a === 'sq-connect') sqConnect();
@@ -4439,6 +5191,7 @@
       var dpGo = function (d) {
         depositFrom({ id: d.id, customer: (d.customer || {}).name || '',
                       address: (d.customer || {}).address || '',
+                      phone: (d.customer || {}).phone || '', email: (d.customer || {}).email || '',
                       total: estTotalOf(d), number: d.number || '' });
       };
       if (estDraft && estDraft.id === dpid && document.getElementById('e_name')) {
@@ -4452,6 +5205,7 @@
           var dpl = dod.payload || {};
           depositFrom({ id: dpid, customer: (dpl.customer || {}).name || '',
                         address: (dpl.customer || {}).address || '',
+                        phone: (dpl.customer || {}).phone || '', email: (dpl.customer || {}).email || '',
                         total: dod.total || 0, number: dod.number || '' });
         }
         else depositFrom({ id: dpid });
@@ -4462,7 +5216,61 @@
       var ocr = (WORK.open || []).filter(function (x) { return x.id === ocid; })[0];
       if (ocr) openClose(ocr);
     }
-    else if (a === 'saveclosing') saveClosing();
+    else if (a === 'ins-toest' || a === 'ins-toinv') {
+      if (state.insDoc) window.afterInspection(a === 'ins-toest' ? 'toest' : 'toinv', state.insDoc);
+    }
+    else if (a === 'ins-row') {
+      var irk = act.getAttribute('data-k');
+      API.doc(act.getAttribute('data-id')).then(function (d) { window.afterInspection(irk, insPack(d)); }).catch(gate);
+    }
+    else if (a.indexOf('chg-') === 0) {
+      if (a === 'chg-pend') {
+        var pid = act.getAttribute('data-id');
+        var pp = (WORK.links || []).filter(function (x) { return x.link_id === pid; })[0];
+        if (pp) pendOpen(pp);
+        return;
+      }
+      if (!CHG) return;
+      if (a === 'chg-mode') { chgRead(); CHG.mode = act.getAttribute('data-m'); CHG.msg = ''; chgShow(); }
+      else if (a === 'chg-unit') { chgRead(); CHG.unit = act.getAttribute('data-u'); chgShow(); }
+      else if (a === 'chg-pct') { chgRead(); CHG.pct = Number(act.getAttribute('data-p')); chgShow(); }
+      else if (a === 'chg-tip') { CHG.tipOther = false; CHG.tip = Number(act.getAttribute('data-a')) || 0; chgNext(); }
+      else if (a === 'chg-tipother') {
+        CHG.tipOther = true; chgShow();
+        var gt = document.getElementById('g_tipother'); if (gt) gt.focus();
+      }
+      else if (a === 'chg-way') { chgRead(); CHG.way = act.getAttribute('data-w'); CHG.msg = ''; chgShow(); }
+      else if (a === 'chg-next') chgNext();
+      else if (a === 'chg-back') chgBack();
+      else if (a === 'chg-goto') { chgRead(); CHG.msg = ''; CHG.step = act.getAttribute('data-s'); chgShow(); window.scrollTo(0, 0); }
+      else if (a === 'chg-go') chgGo();
+      else if (a === 'chg-tapok') chgPaid({});
+      else if (a === 'chg-resave') { chgRead(); chgSave(); chgShow(); }
+      else if (a === 'chg-finish') {
+        chgRead();
+        if (CHG.saveErr) { alert('It is not written down yet. Press Try again first.'); return; }
+        if (CHG.mode === 'full') { act.disabled = true; act.textContent = 'Saving\u2026'; chgSave(chgFinish); }
+        else chgFinish();
+      }
+      else if (a === 'chg-rest') chgRest();
+      else if (a === 'chg-rcpt') chgRcpt();
+      else if (a === 'chg-text') {
+        chgRead();
+        if (!tel(CHG.phone)) { alert('Put his mobile number in first.'); return; }
+        keepSave();
+        location.href = 'sms:' + tel(CHG.phone) + '?&body=' + encodeURIComponent(chgLinkText());
+      }
+      else if (a === 'chg-share') { chgRead(); try { navigator.share({ text: chgLinkText() }).catch(function () {}); } catch (e) {} }
+      else if (a === 'chg-copy') {
+        var cu = (CHG.link || {}).url || '';
+        if (navigator.clipboard) navigator.clipboard.writeText(cu).then(function () { act.textContent = 'Copied'; }, function () { prompt('Copy this:', cu); });
+        else prompt('Copy this:', cu);
+      }
+      else if (a === 'chg-check') { CHG.msg = ''; chgPoll(true); }
+      else if (a === 'chg-paidlink') { if (confirm('Record ' + money((CHG.link || {}).amount) + ' as paid?')) chgLinkPaid(null); }
+      else if (a === 'chg-leave') { CHG = null; WORK.rows = null; WORK.links = null; WORK.filter = 'open'; state.tab = 'estimates'; chgHome(); }
+      else if (a === 'chg-drop') chgDrop();
+    }
     else if (a === 'theme') {
       var cur = document.documentElement.getAttribute('data-theme');
       document.documentElement.setAttribute('data-theme', cur === 'dark' ? 'light' : 'dark');
@@ -4501,7 +5309,135 @@
       };
       estimateForm(estDraft);
     }
+    if (what === 'toinv') {
+      var ic = doc.customer || {};
+      INV = invBlank();
+      INV.name = ic.name || ''; INV.address = ic.address || ic.addr || '';
+      INV.phone = ic.phone || ''; INV.email = ic.email || '';
+      invScreen();
+    }
   };
+
+  /* ---------- every total follows what he types ----------
+     The option totals and the grand total used to wait for a save. A price
+     changed and the old figure stayed on the screen, which is how a man ends
+     up quoting the wrong number out loud. */
+  function estTotalsLive() {
+    try {
+      estDraft = estNormalise(estRead());
+      var tax = lnum(estDraft.tax);
+      [].forEach.call(document.querySelectorAll('[data-ot]'), function (b) {
+        var o = estDraft.options[Number(b.getAttribute('data-ot'))];
+        if (o) b.textContent = estMoney(legacyOptTotal(o, tax));
+      });
+      var et = document.getElementById('e_total');
+      if (et) et.textContent = estMoney(estTotalOf(estDraft));
+    } catch (e) {}
+  }
+
+  /* ---------- when the screen may refresh itself ----------
+     Coming back from the camera, a call or the Square app used to repaint
+     the tab he was on, and whatever he was in the middle of - an inspection,
+     an estimate, a payment - was gone from the screen. A list may refresh
+     itself. Anything he opened and is working in is left exactly as it is. */
+  var ROOT_TITLES = { 'Today': 1, 'My day': 1, 'Tomorrow': 1, 'My phone': 1, 'My Work': 1, 'Calls': 1,
+                      'Jobs': 1, 'Customers': 1, 'Weekly report': 1, 'More': 1 };
+  function calm() {
+    if (document.querySelector('.sheet')) return false;
+    if (view.querySelector('[data-ins]')) return false;
+    if (state.tab === 'inbox' && (PH.thread || PH.card)) return VIEW.name === 'thread' || VIEW.name === 'contact';
+    return VIEW.name === 'tab' && !!ROOT_TITLES[titleEl.textContent];
+  }
+
+  /* ---------- the keyboard ----------
+     In a conversation the box sits at the bottom of the screen with the
+     messages above it, and when the keyboard comes up the whole thing rides
+     up with it, the way the phone's own messages do. The tab bar steps out
+     of the way while he types, so it never sits on top of the keyboard. */
+  var COARSE = false;
+  try { COARSE = window.matchMedia('(pointer: coarse)').matches; } catch (e) {}
+  function kbField(el) {
+    if (!el || !el.tagName) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName !== 'INPUT') return false;
+    return !/^(checkbox|radio|button|submit|file|range|color|date|time|datetime-local|month|week)$/i.test(el.type || 'text');
+  }
+  function threadFit() {
+    var b = document.body, vv = window.visualViewport, root = document.documentElement.style;
+    var on = !!view.querySelector('.composer2');
+    b.classList.toggle('in-thread', on);
+    b.classList.toggle('kb', COARSE && kbField(document.activeElement));
+    /* where the browser does not shrink the page for the keyboard, this is how tall the keyboard is */
+    var inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    root.setProperty('--vvh', window.innerHeight + 'px');
+    root.setProperty('--kb', (inset > 80 ? Math.round(inset) : 0) + 'px');
+  }
+  function kbTick() {
+    threadFit();
+    var a = document.activeElement;
+    if (a && a.id === 'm_body' && document.body.classList.contains('in-thread')) {
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+  }
+  document.addEventListener('focusin', function () { setTimeout(kbTick, 60); setTimeout(kbTick, 380); });
+  document.addEventListener('focusout', function () { setTimeout(threadFit, 140); });
+  window.addEventListener('resize', kbTick);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', kbTick);
+    window.visualViewport.addEventListener('scroll', threadFit);
+  }
+  /* Pressing send must not put the keyboard away: the box keeps the cursor,
+     the way it does in any messaging app. */
+  ['pointerdown', 'mousedown'].forEach(function (evn) {
+    document.addEventListener(evn, function (ev) {
+      var b = ev.target && ev.target.closest && ev.target.closest('.cbtn.send');
+      if (b && document.activeElement && document.activeElement.id === 'm_body') ev.preventDefault();
+    });
+  });
+
+  /* ---------- jobs that are won but not paid ----------
+     A signed estimate is a job won. It sits with the open jobs until money
+     is taken on it, and from there it is one tap to take it. A payment link
+     that has gone out and not come back yet waits there too. */
+  function openDocs(rows) {
+    return (rows || []).filter(function (d) {
+      return d.kind === 'estimate' && d.signed_at &&
+             !/^(booked|closed|lost|dead|cancelled|signed-elsewhere)$/.test(String(d.status || ''));
+    });
+  }
+  function openDocRow(d) {
+    return '<div class="card wrow" data-doc="' + esc(d.id) + '">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t ellipsis">' + esc(d.customer || d.number || 'Estimate') + '</div>' +
+        '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
+        '<div class="tl-meta">Signed ' + esc(workDate(d.signed_at)) +
+          (d.number ? ' · ' + esc(d.number) : '') + (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
+      '</div><div class="estright">' +
+        (Number(d.total) > 0 ? '<div class="estsum">' + estMoney(d.total) + '</div>' : '') +
+        '<span class="pill ok">signed</span></div></div>' +
+      '<div class="s" style="margin-top:8px">Nothing is paid on it yet.</div>' +
+      '<div class="wfoot"><button class="lnk" data-act="dep-doc" data-id="' + esc(d.id) + '">Take payment</button></div></div>';
+  }
+  function linkRow(p) {
+    var m = p.meta || {};
+    return '<div class="card wrow"><div class="row"><div class="grow">' +
+      '<div class="t ellipsis">' + esc(m.cust || '(no name)') + '</div>' +
+      '<div class="s ellipsis">' + esc(m.addr || '') + '</div>' +
+      '<div class="tl-meta">Payment link sent ' + esc(workDate(p.created_at)) +
+        (isOffice() && WORK.names[p.person_id] ? ' · ' + esc(WORK.names[p.person_id]) : '') + '</div></div>' +
+      '<div class="estright"><div class="estsum">' + estMoney(p.amount) + '</div><span class="pill warn">waiting</span></div></div>' +
+      '<div class="wfoot"><button class="lnk" data-act="chg-pend" data-id="' + esc(p.link_id) + '">Open it</button></div></div>';
+  }
+
+  /* An inspection that is on file can be priced or billed from where it
+     sits - the customer and what was found go across with it. */
+  function insPack(d) {
+    var pl = d.payload || {}, c = pl.customer || {};
+    var items = pl.items || (Array.isArray(pl.components) ? oldItems(pl) : []);
+    return { customer: { name: c.name || '', address: c.address || c.addr || '', phone: c.phone || '', email: c.email || '' },
+             found: items.filter(function (i) { return i.verdict === 'defect'; })
+               .map(function (i) { return '• ' + (i.label || i.key) + (i.note ? ' - ' + i.note : ''); }).join('\n') };
+  }
 
   /* ---------- the app remembers where he was ----------
      A man puts the phone in his pocket, takes a call, comes back. The browser
@@ -4516,7 +5452,8 @@
 
   function snap() {
     return { tab: state.tab, view: VIEW, job: state.onJob || null, ph: PH.tab, who: PH.who,
-             inv: INV, est: estDraft, work: { q: WORK.q, filter: WORK.filter } };
+             inv: INV, est: estDraft, work: { q: WORK.q, filter: WORK.filter },
+             chg: CHG ? JSON.parse(JSON.stringify(CHG)) : null };
   }
 
   /* Every screen says where it is. Anything he opened on top of something
@@ -4565,6 +5502,8 @@
         who: PH.who,
         inv: INV,
         est: estDraft,
+        chg: CHG,
+        ins: !!view.querySelector('[data-ins="next"],[data-ins="v"],[data-ins="save"]'),
         work: { q: WORK.q, filter: WORK.filter }
       }));
     } catch (e) {}
@@ -4585,6 +5524,7 @@
     try {
       if (document.getElementById('iv_name') && INV) invRead();
       if (document.getElementById('e_name')) estDraft = estRead();
+      if (CHG && VIEW.name === 'charge') chgRead();
     } catch (e) {}
     keepSave();
   }
@@ -4599,6 +5539,14 @@
     if (s.ph) PH.tab = s.ph;
     PH.thread = null; PH.card = null; PH.compose = false;
     try {
+      if (v.name === 'charge' && s.chg) {
+        CHG = s.chg; CHG.busy = false;
+        /* the page died between the money and the writing down: write it down now */
+        if (CHG.step === 'done' && CHG.paid && !CHG.saved) chgSave(); else CHG.saving = false;
+        chgShow();
+        if (CHG.step === 'wait') chgPoll();
+        return true;
+      }
       if (v.name === 'thread' && v.arg) { state.tab = 'inbox'; threadScreen(v.arg, s.who || ''); return true; }
       if (v.name === 'contact' && v.arg) { state.tab = 'inbox'; contactScreen(v.arg); return true; }
       if (v.name === 'compose') { state.tab = 'inbox'; composeScreen(); return true; }
@@ -4637,6 +5585,21 @@
       whoEl.textContent = (m && m.name) || '';
       var where = keepLoad();
       keepOn = true;
+      /* back from the Square app with a card tapped */
+      var tapBack = sqReadReturn(location.search);
+      if (tapBack) {
+        try { history.replaceState(null, '', location.pathname); } catch (e) {}
+        if (where && where.chg && where.chg.tapRef) {
+          CHG = where.chg; state.tab = where.tab || 'estimates';
+          chgTapBack(tapBack);
+          return;
+        }
+      }
+      /* the phone threw the page away while the camera was open: straight back into the inspection */
+      if (where && where.ins && window.Inspect && Inspect.goOn && Inspect.goOn()) {
+        titleEl.textContent = 'Inspection';
+        return;
+      }
       if (!(where && reopen(where))) render();
     }).catch(gate);
   }
@@ -4671,7 +5634,7 @@
   /* The lists used to be pulled once and never again. Come back to the app and
      it checks for itself. */
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && API.hasKey() && state.tab !== 'people') render();
+    if (!document.hidden && API.hasKey() && state.tab !== 'people' && calm()) render();
   });
 
 
@@ -4707,6 +5670,7 @@
       if (typing()) return;          /* his hands are on it - leave it alone */
       if (VIEW.name === 'wa') { waScreen(true); return; }
       if (VIEW.name === 'wagroups') return;
+      if (!calm()) return;           /* he is in the middle of something */
       render();
     }).catch(function () { PULSE.busy = false; });
   }
