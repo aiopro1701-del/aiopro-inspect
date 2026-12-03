@@ -535,3 +535,15 @@ button.lnk{background:none;border:0;cursor:pointer}
 .sheet-in.schedin{flex:0 0 auto}
 .schedprev{margin:10px 0 12px;padding:10px 14px;border-radius:16px;background:var(--soft);font-size:15px;
   white-space:pre-wrap;word-break:break-word;max-height:120px;overflow:auto}
+
+/* ---------- the WhatsApp bot ---------- */
+.wa-go{cursor:pointer}
+.wa .btn,.wag .btn{margin-top:10px}
+.wa-sum{margin-top:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+.wa-t{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);margin-top:10px;font-size:14px;line-height:1.4}
+.wa-t input{width:22px;height:22px;flex:0 0 auto;margin:2px 0 0;padding:0}
+.wa-t .pill{margin-top:4px}
+textarea.wa-body{margin-top:10px;font-size:14px;line-height:1.45;min-height:72px;white-space:pre-wrap;overflow-wrap:anywhere}
+.wa-code{font-size:30px;font-weight:800;letter-spacing:.14em;text-align:center;padding:14px 0 4px;font-variant-numeric:tabular-nums}
+.wa-on{font-size:12px;font-weight:700;color:var(--green-ink);padding:2px 2px 8px}
+.wa-on.off{color:var(--muted)}
