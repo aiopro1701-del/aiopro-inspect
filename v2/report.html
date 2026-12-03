@@ -205,6 +205,20 @@ input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(
       '<div><span>Inspected by</span><b>' + esc(pl.by || pl.preparedBy || b.name || 'AIO Pro Chimney') + '</b></div>' +
       '</div>';
 
+    /* Which inspection it was. Level 1 is what can be seen and reached;
+       Level 2 adds the camera and the roof. */
+    if (!old && Number(pl.level)) {
+      var lv = Number(pl.level);
+      h += '<div class="facts" style="margin-top:12px">' +
+        '<div><span>System inspected</span><b>' + esc(String(pl.title || '').split(' \u00b7 ')[0] || '\u2014') + '</b></div>' +
+        '<div><span>Level of inspection</span><b>Level ' + lv + '</b></div>' +
+        '</div>' +
+        '<div class="terms" style="margin-top:12px"><p>' + (lv === 2
+          ? 'Level 2: everything in a Level 1 inspection, plus a camera scan of the flue and an inspection of the chimney from the roof.'
+          : 'Level 1: a visual inspection of the readily accessible parts of the system, from inside the home and from the ground.') +
+        '</p></div>';
+    }
+
     h += '<div class="tally">' +
       '<div class="t-bad"><b>' + n.defect + '</b><small>need attention</small></div>' +
       '<div class="t-watch"><b>' + n.monitor + '</b><small>to watch</small></div>' +
