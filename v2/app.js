@@ -1619,11 +1619,23 @@
   var VERDICT = { defect: 'needs attention', monitor: 'keep an eye on it', ok: 'in good order' };
   var VRANK = { defect: 0, monitor: 1, ok: 2 };
 
+  /* A report written in the old app keeps its own shape: named parts of the
+     chimney, each with a status, what was seen and what to do about it. */
+  function oldItems(pl) {
+    var map = { defect: 'defect', monitor: 'monitor', scheduled: 'monitor', ok: 'ok' };
+    return (pl.components || []).map(function (c, n) {
+      return { key: 'old' + n, label: c.name || '',
+               verdict: map[String(c.status || '').toLowerCase()] || 'monitor',
+               note: c.condition || '', todo: c.recommended || '' };
+    });
+  }
+
   function reportView(d) {
     state.sendingDoc = { id: d.id, share_id: d.share_id, number: d.number, kind: 'inspection',
                          customer: (d.payload || {}).customer || {} };
     var pl = d.payload || {}, c = pl.customer || {};
-    var items = (pl.items || []).filter(function (i) { return i.verdict; })
+    var old = !pl.items && Array.isArray(pl.components);
+    var items = (old ? oldItems(pl) : (pl.items || [])).filter(function (i) { return i.verdict; })
       .sort(function (a, b) { return (VRANK[a.verdict] != null ? VRANK[a.verdict] : 3) -
                                      (VRANK[b.verdict] != null ? VRANK[b.verdict] : 3); });
     var n = { defect: 0, monitor: 0, ok: 0 };
@@ -1632,15 +1644,21 @@
 
     var h = '<div class="card">' +
       '<div class="t">' + esc(c.name || '') + '</div>' +
-      '<div class="s">' + esc(c.address || '') + '</div>' +
+      '<div class="s">' + esc(c.address || c.addr || '') + '</div>' +
       '<div class="tl-meta">' + esc(pl.title || '') +
-        (pl.when ? ' \u00b7 ' + esc(String(pl.when).slice(0, 10)) : '') + '</div>' +
+        (pl.when || pl.date ? ' \u00b7 ' + esc(String(pl.when || pl.date).slice(0, 10)) : '') + '</div>' +
+      (old && Number(pl.total) ? '<div class="tl-meta">' + esc(money(pl.total)) +
+        (pl.payStatus ? ' \u00b7 ' + esc(pl.payStatus) : '') + '</div>' : '') +
       '</div>' +
       '<div class="tally">' +
         '<div class="t-bad"><b>' + n.defect + '</b><small>need attention</small></div>' +
         '<div class="t-watch"><b>' + n.monitor + '</b><small>to watch</small></div>' +
         '<div class="t-ok"><b>' + n.ok + '</b><small>in good order</small></div>' +
       '</div>';
+
+    if (old && pl.summary) {
+      h += '<div class="card"><div class="hd2">Summary</div><div class="note">' + esc(pl.summary) + '</div></div>';
+    }
 
     if (items.length) {
       h += '<div class="hd">What he found</div>';
@@ -1650,8 +1668,12 @@
           '<div class="t">' + esc(i.label || i.key) + '</div>' +
           (i.stage ? '<div class="s">' + esc(i.stage) + '</div>' : '') +
           (i.note ? '<div class="fnote">' + esc(i.note) + '</div>' : '') +
+          (i.todo ? '<div class="fnote"><b>Recommended:</b> ' + esc(i.todo) + '</div>' : '') +
           '</div>';
       });
+      if (old && pl.conclusion) {
+        h += '<div class="card"><div class="hd2">Conclusion</div><div class="note">' + esc(pl.conclusion) + '</div></div>';
+      }
     } else {
       h += '<div class="empty">Nothing was recorded on this one.</div>';
     }
