@@ -182,6 +182,16 @@
     docSent: function (id) { return rpc('doc_sent', { p_key: deviceKey(), p_id: id }); },
 
     reviewQueue: function () { return rpc('review_queue', { p_key: deviceKey() }); },
+    /* the WhatsApp bot: what is waiting for a yes, and the yes itself */
+    waQueue: function (status) { return rpc('wa_queue', { p_key: deviceKey(), p_status: status || 'pending' }); },
+    waDecide: function (id, ok, body, pick) {
+      return rpc('wa_decide', { p_key: deviceKey(), p_id: id, p_ok: !!ok,
+                                p_body: body == null ? null : body, p_pick: pick && pick.length ? pick : null });
+    },
+    waGroups: function () { return rpc('wa_groups', { p_key: deviceKey() }); },
+    waGroupPut: function (id, patch) { return rpc('wa_group_put', { p_key: deviceKey(), p_id: id, p_patch: patch }); },
+    waStatus: function () { return rpc('wa_status', { p_key: deviceKey() }); },
+    waTicketsFor: function (day) { return rpc('wa_tickets_for', { p_key: deviceKey(), p_day: day }); },
 
     jobReviewed: function (id) { return rpc('job_reviewed', { p_key: deviceKey(), p_job: id }); },
 
