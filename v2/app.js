@@ -16,7 +16,10 @@
     var v = Number(n || 0);
     return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
-  function iso(d) { return d.toISOString().slice(0, 10); }
+  /* the day where he is standing, not the day in London */
+  function iso(d) {
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
   function today() { return iso(new Date()); }
   function mondayOf(d) {
     var x = new Date(d + 'T12:00:00');
@@ -79,9 +82,12 @@
   function todayScreen() {
     mark('tab');
     var office = isOffice();
-    titleEl.textContent = office ? 'Today' : 'My day';
-    loading('your day');
-    var d = today();
+    /* Tomorrow is one tap away, so a day loaded the evening before can be
+       looked over before it starts. */
+    var tmrw = !!state.tomorrow;
+    titleEl.textContent = tmrw ? 'Tomorrow' : (office ? 'Today' : 'My day');
+    loading(tmrw ? 'tomorrow' : 'your day');
+    var d = tmrw ? addDays(today(), 1) : today();
     var work = [API.jobs(d, d)];
     if (office) work.push(API.reviewQueue().catch(function () { return []; }));
     if (office) work.push(API.waStatus ? API.waStatus().catch(function () { return null; }) : Promise.resolve(null));
@@ -114,7 +120,7 @@
               '<div class="dh-n">' + jobs.length + (jobs.length === 1 ? ' job' : ' jobs') + '</div></div>';
 
       if (!jobs.length) {
-        html += '<div class="empty">Nothing booked for today.</div>';
+        html += '<div class="empty">' + (tmrw ? 'Nothing booked for tomorrow yet.' : 'Nothing booked for today.') + '</div>';
       } else {
         html += '<div class="swipe">';
         jobs.forEach(function (j, i) { html += swipeCard(j, i + 1, jobs.length); });
@@ -127,7 +133,8 @@
          given both belong somewhere else - a job is closed from inside the
          job. The secretary's day is the opposite: hers is the diary. */
       var sec = role() === 'office';
-      html += '<div class="actions">' + (sec
+      html += '<div class="actions">' +
+        '<button class="btn" data-act="day-flip">' + (tmrw ? 'Back to today' : "Tomorrow's schedule") + '</button>' + (sec
         ? '<button class="btn primary" data-act="book">Book a job</button>' +
           '<button class="btn" data-act="alljobs">The whole board</button>' +
           '<button class="btn" data-act="go-calls">Calls to return</button>' +
@@ -530,7 +537,7 @@
         options: lines,
         paid: INV.paid,
         method: INV.method || 'Cash',
-        paidOn: new Date().toISOString().slice(0, 10),
+        paidOn: today(),
         by: (state.me && state.me.name) || ''
       }
     }).then(function (r) {
@@ -3489,7 +3496,7 @@
     if (tab) {
       keepCatch();
       PH.thread = null; PH.card = null; PH.compose = false;
-      state.tab = tab.getAttribute('data-tab'); mark('tab'); render(); return;
+      state.tab = tab.getAttribute('data-tab'); state.tomorrow = false; mark('tab'); render(); return;
     }
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
@@ -3519,6 +3526,7 @@
     if (a === 'retry') render();
     else if (a === 'back') render();
     else if (a === 'alljobs') jobsScreen();
+    else if (a === 'day-flip') { state.tomorrow = !state.tomorrow; todayScreen(); }
     else if (a === 'inspect') { titleEl.textContent = 'Inspection'; Inspect.picker(); }
     else if (a === 'handled') {
       var id = act.getAttribute('data-id');
