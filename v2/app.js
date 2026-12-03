@@ -992,14 +992,31 @@
   }
 
   /* ---------- pay ---------- */
+  /* The weekly report. It opens on this week and walks back a week at a
+     time, so last week and the one before are always there to look at.
+     Every closing of the week is on it: the paid ones with what they earned,
+     and under them the deposits and the jobs that brought nothing in. */
+  var PAY = { off: 0 };
+
   function payScreen() {
-    titleEl.textContent = 'Pay';
-    loading('your week');
-    var from = mondayOf(today()), to = addDays(from, 6);
-    Promise.all([API.paySummary(null, from, to), API.payLines(null, from, to)])
+    titleEl.textContent = 'Weekly report';
+    loading('the week');
+    var from = addDays(mondayOf(today()), -7 * PAY.off), to = addDays(from, 6);
+    var who = window.AS_PERSON || null;
+    var me = who || (state.me && state.me.person_id) || '';
+    Promise.all([API.paySummary(who, from, to), API.payLines(who, from, to),
+                 API.closings(from, to).catch(function () { return []; })])
       .then(function (r) {
         var s = r[0] || {}, lines = r[1] || [];
-        var html = '<div class="hd">' + esc(pretty(from)) + ' &ndash; ' + esc(pretty(to)) + '</div>';
+        var rest = (r[2] || []).filter(function (c) {
+          return c.status !== 'paid' && (!me || c.tech_id === me);
+        });
+        var html = '<div class="btns2" style="margin-bottom:10px">' +
+          '<button class="btn quiet" data-act="pay-week" data-d="1">&lsaquo; Week before</button>' +
+          '<button class="btn quiet" data-act="pay-week" data-d="-1"' + (PAY.off <= 0 ? ' disabled' : '') +
+            '>Week after &rsaquo;</button></div>';
+        html += '<div class="hd">' + esc(pretty(from)) + ' &ndash; ' + esc(pretty(to)) +
+          (PAY.off === 0 ? ' &middot; this week' : '') + '</div>';
         html += '<div class="card"><div class="sum">' +
           '<div><span>Jobs</span><span>' + (s.jobs || 0) + '</span></div>' +
           '<div><span>Collected</span><span class="money">' + money(s.collected) + '</span></div>' +
@@ -1011,7 +1028,8 @@
           '<div class="total"><span>To hand you</span><span class="money">' + money(s.to_hand) + '</span></div>' +
           '</div></div>';
         html += '<div class="hd">The jobs behind it</div>';
-        if (!lines.length) html += '<div class="empty">Nothing closed this week yet.</div>';
+        if (!lines.length) html += '<div class="empty">' + (PAY.off === 0
+          ? 'Nothing closed this week yet.' : 'Nothing was closed that week.') + '</div>';
         lines.forEach(function (l) {
           html += '<div class="card"><div class="row"><div class="grow">' +
             '<div class="t ellipsis">' + esc(l.customer || '(no name)') + '</div>' +
@@ -1020,16 +1038,116 @@
             (Number(l.tip) ? ' &middot; tip ' + money(l.tip) : '') + '</div></div>' +
             '<div class="money">' + money(l.his_share) + '</div></div></div>';
         });
-        html += '<div class="card"><div class="s">A job still waiting on a deposit is not here. ' +
-                'It earns nothing until the whole amount is in.</div></div>';
+        var deps = rest.filter(function (c) { return c.status === 'deposit'; });
+        var none = rest.filter(function (c) { return c.status !== 'deposit'; });
+        if (deps.length) {
+          html += '<div class="hd">Deposits taken &middot; still open</div>';
+          deps.forEach(function (c) {
+            html += '<div class="card"><div class="row"><div class="grow">' +
+              '<div class="t ellipsis">' + esc(c.customer || '(no name)') + '</div>' +
+              '<div class="s">' + esc(pretty(c.day)) + ' &middot; ' + money(c.collected) + ' of ' +
+                money(c.job_total) + '</div></div>' +
+              '<span class="pill warn">open</span></div></div>';
+          });
+        }
+        if (none.length) {
+          html += '<div class="hd">Nothing collected</div>';
+          none.forEach(function (c) {
+            html += '<div class="card"><div class="row"><div class="grow">' +
+              '<div class="t ellipsis">' + esc(c.customer || '(no name)') + '</div>' +
+              '<div class="s">' + esc(pretty(c.day)) + (c.address ? ' &middot; ' + esc(c.address) : '') + '</div></div>' +
+              '<span class="pill quiet">' + esc(c.status === 'cancelled' ? 'cancelled'
+                : (c.status === 'zero' ? 'no charge' : (c.status || ''))) + '</span></div></div>';
+          });
+        }
+        html += '<div class="card"><div class="s">A job on a deposit waits under My Work, in Open jobs. ' +
+                'It earns nothing until the whole amount is in, and it lands on the report of the week it is paid in full.</div></div>';
+        if (PAY.off > 0) html += '<button class="btn ghost" data-act="pay-week" data-d="0">Back to this week</button>';
         show(html);
       }).catch(gate);
   }
 
   /* ---------- closing form ---------- */
+  /* A closing is one of two things. Paid in full: it goes on the weekly
+     report. Or a deposit: the job is open, it carries its full price and
+     what is in so far, and it waits under Open jobs until the rest is paid -
+     that day the same closing is finished, and only then does it earn. */
+  var CLOSE = { edit: null, doc: null };
+
+  /* where the estimate on the screen stands, if it has been saved */
+  function estStatusNow() {
+    var od = state.openDoc;
+    return String((estDraft && estDraft.status) ||
+                  (od && estDraft && od.id === estDraft.id ? od.status : '') || '');
+  }
+
+  function closeMode() {
+    var st = (document.getElementById('c_status') || {}).value;
+    var w = document.getElementById('c_totalw'), lab = document.getElementById('c_colllab');
+    if (w) w.style.display = st === 'deposit' ? '' : 'none';
+    if (lab) lab.textContent = st === 'deposit' ? 'Deposit taken' : 'Collected';
+  }
+
+  function closeFill(vals) {
+    Object.keys(vals).forEach(function (id) {
+      var e = document.getElementById(id);
+      if (e && vals[id] != null) e.value = vals[id];
+    });
+    closeMode();
+    payBlock();
+  }
+
+  function payWay(m) {
+    m = String(m || '').toLowerCase();
+    if (/cash/.test(m)) return 'cash';
+    if (/check|cheque/.test(m)) return 'check';
+    if (/card|square|credit|debit/.test(m)) return 'card';
+    if (/zelle/.test(m)) return 'zelle';
+    return m ? 'other' : '';
+  }
+
+  /* From an estimate: the deposit is taken and the job moves to Open jobs. */
+  function depositFrom(d) {
+    closingForm();
+    CLOSE.doc = d.id || null;
+    titleEl.textContent = 'Take a deposit';
+    closeFill({ c_cust: d.customer || '', c_addr: d.address || '', c_status: 'deposit',
+                c_total: Number(d.total) > 0 ? d.total : '',
+                c_note: d.number ? 'Deposit on estimate ' + d.number : '' });
+  }
+
+  /* From Open jobs: the rest came in. The same closing is finished, dated
+     the day it was paid in full, with the deposit as the second way he paid. */
+  function openClose(row) {
+    closingForm();
+    CLOSE.edit = row;
+    titleEl.textContent = 'Close an open job';
+    var total = Number(row.job_total) || 0, dep = Number(row.collected) || 0;
+    closeFill({ c_cust: row.customer || '', c_addr: row.address || '', c_day: today(),
+                c_status: 'paid', c_total: total || '',
+                c_coll: total > 0 ? total : (dep || ''),
+                c_amt2: dep > 0 && total > dep ? dep : '',
+                c_method2: dep > 0 && total > dep ? payWay(row.method) : '',
+                c_tip: Number(row.tip) || '', c_parts: Number(row.parts_amount) || '',
+                c_payer: row.parts_paid_by || '', c_src: row.job_source || 'aio',
+                c_cashin: Number(row.cash_in) || '', c_note: row.note || '' });
+    var top = document.getElementById('c_openinfo');
+    if (top) {
+      top.style.display = '';
+      top.innerHTML = '<b>' + esc(row.customer || 'Open job') + '</b>' +
+        '<div class="s">' + (total > 0 ? 'The job is ' + money(total) + '. ' : '') +
+        (dep > 0 ? money(dep) + ' is already in as the deposit' +
+          (total > dep ? ', so ' + money(total - dep) + ' is left to take. ' : '. ') : '') +
+        'Put in how the rest was paid and save. If he only paid another part, switch it back to &ldquo;Deposit only&rdquo; ' +
+        'and write the new amount that is in.</div>';
+    }
+  }
+
   function closingForm() {
+    CLOSE = { edit: null, doc: null };
     titleEl.textContent = 'Close a job';
-    show('<div class="card">' +
+    show('<div class="card good-note" id="c_openinfo" style="display:none"></div>' +
+      '<div class="card">' +
       '<label class="f"><span>Customer</span><input id="c_cust" type="text"></label>' +
       '<label class="f"><span>Address</span><input id="c_addr" type="text"></label>' +
       '<label class="f"><span>Day</span><input id="c_day" type="date" value="' + today() + '"></label>' +
@@ -1039,7 +1157,11 @@
         '<option value="zero">Nothing collected</option>' +
         '<option value="cancelled">Cancelled</option>' +
       '</select></label>' +
-      '<label class="f"><span>Collected</span><input id="c_coll" type="number" inputmode="decimal" step="0.01"></label>' +
+      '<div id="c_totalw" style="display:none">' +
+        '<label class="f"><span>The whole job (full price)</span><input id="c_total" type="number" inputmode="decimal" step="0.01"></label>' +
+        '<div class="s" style="margin:-2px 2px 8px">It waits under Open jobs. It reaches the weekly report on the day the full amount is in.</div>' +
+      '</div>' +
+      '<label class="f"><span id="c_colllab">Collected</span><input id="c_coll" type="number" inputmode="decimal" step="0.01"></label>' +
       '<label class="f"><span>Paid by</span><select id="c_method">' +
         '<option value="">&mdash;</option><option value="cash">Cash</option><option value="check">Check</option>' +
         '<option value="card">Card</option><option value="zelle">Zelle</option><option value="other">Other</option>' +
@@ -1189,10 +1311,41 @@
     if (payload.status === 'paid' && !Number(payload.collected)) {
       alert('A closing that says paid has to say how much.'); return;
     }
+    var dep = payload.status === 'deposit';
+    if (dep) {
+      payload.job_total = v('c_total');
+      if (!(Number(payload.job_total) > 0)) { alert('Put the full price of the job in.'); return; }
+      if (!(Number(payload.collected) > 0)) { alert('An open job starts with a deposit. Put in what he paid.'); return; }
+      if (Number(payload.collected) >= Number(payload.job_total)) {
+        alert('That covers the whole job. Mark it paid in full instead.'); return;
+      }
+    }
+    /* Finishing an open job changes that same closing. Everything the form
+       does not show is carried over as it was, and it stays with the man
+       whose job it is whoever presses save. */
+    var ed = CLOSE.edit, docId = CLOSE.doc;
+    if (ed) {
+      payload.id = ed.id;
+      if (ed.tech_id) payload.person_id = ed.tech_id;
+      if (ed.customer_id) payload.customer_id = ed.customer_id;
+      if (ed.job_id) payload.job_id = ed.job_id;
+      if (ed.pay_rate != null && ed.pay_rate !== '') payload.pay_rate = ed.pay_rate;
+      payload.sub_amount = ed.sub_amount || 0;
+    } else if (window.AS_PERSON) {
+      payload.person_id = window.AS_PERSON;   /* he is in that man's app, so it is that man's closing */
+    }
     var btn = document.querySelector('[data-act="saveclosing"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
     API.saveClosing(payload).then(function () {
-      state.tab = 'pay'; render();
+      WORK.rows = null; WORK.open = null;
+      CLOSE = { edit: null, doc: null };
+      if (dep) {
+        if (docId) API.docState(docId, 'booked').catch(function () {});
+        WORK.filter = 'open'; state.tab = 'estimates';
+      } else {
+        PAY.off = 0; state.tab = 'pay';
+      }
+      render();
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = 'Save this closing'; }
       alert(e.message);
@@ -1220,13 +1373,67 @@
      estimates, inspections and reports, each with its date and the file
      itself one tap away. */
 
-  var WORK = { rows: null, q: '', filter: 'all' };
+  var WORK = { rows: null, q: '', filter: 'all', open: null, names: {} };
 
   var WORK_KINDS = [
-    { key: 'invoice',    label: 'Invoices',               match: ['invoice'] },
+    { key: 'invoice',    label: 'Invoices',               match: ['invoice', 'receipt'] },
     { key: 'estimate',   label: 'Estimates',              match: ['estimate'] },
     { key: 'inspection', label: 'Inspections & reports',  match: ['inspection', 'report'] }
   ];
+  var KIND_NAME = { estimate: 'Estimate', inspection: 'Inspection', report: 'Inspection report',
+                    invoice: 'Invoice', receipt: 'Receipt' };
+
+  /* The day a paper was made, on his own clock. */
+  function workDay(s) {
+    if (!s) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return String(s);
+    var d = new Date(s);
+    return isNaN(d) ? '' : iso(d);
+  }
+  function dayTitle(k) {
+    if (!k) return 'No date';
+    var x = new Date(k + 'T12:00:00');
+    var same = x.getFullYear() === new Date().getFullYear();
+    var t = x.toLocaleDateString('en-US', same
+      ? { weekday: 'long', month: 'short', day: 'numeric' }
+      : { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+    if (k === today()) t += ' \u00b7 today';
+    else if (k === addDays(today(), -1)) t += ' \u00b7 yesterday';
+    return t;
+  }
+
+  /* Open jobs: a deposit is in, the rest is not. Each man sees his own; the
+     owner and the office see everybody's, with the man's name on it. */
+  function openMine() {
+    if (!WORK.open) return null;
+    var who = window.AS_PERSON || (isOffice() ? '' : ((state.me && state.me.person_id) || ''));
+    return WORK.open.filter(function (c) {
+      return c.status === 'deposit' && (!who || c.tech_id === who);
+    }).sort(function (a, b) { return String(b.day || '').localeCompare(String(a.day || '')); });
+  }
+
+  function openRow(c) {
+    var total = Number(c.job_total) || 0, dep = Number(c.collected) || 0;
+    var left = total > dep ? total - dep : 0;
+    var by = WORK.names[c.tech_id] || '';
+    return '<div class="card wrow">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t ellipsis">' + esc(c.customer || '(no name)') + '</div>' +
+        '<div class="s ellipsis">' + esc(c.address || '') + '</div>' +
+        '<div class="tl-meta">Deposit ' + esc(pretty(c.day)) +
+          (isOffice() && by ? ' \u00b7 ' + esc(by) : '') + '</div>' +
+      '</div>' +
+      '<div class="estright">' +
+        (left ? '<div class="estsum">' + estMoney(left) + '</div><span class="pill warn">still to take</span>'
+              : '<span class="pill warn">open</span>') +
+      '</div></div>' +
+      '<div class="s" style="margin-top:8px">' +
+        (total ? 'Job ' + estMoney(total) + ' \u00b7 ' : '') + estMoney(dep) + ' in so far</div>' +
+      (c.note ? '<div class="s" style="margin-top:4px">' + esc(c.note) + '</div>' : '') +
+      '<div class="wfoot"><button class="lnk" data-act="open-close" data-id="' + esc(c.id) +
+        '">The rest is paid \u00b7 close it</button></div>' +
+      '</div>';
+  }
 
   function workDate(s) {
     if (!s) return '';
@@ -1248,11 +1455,18 @@
   function workRow(d) {
     var w = estWhere(d);
     var money = (d.total && Number(d.total) > 0) ? estMoney(d.total) : '';
+    var st = String(d.status || '');
+    if (st === 'booked') w = { cls: 'warn', txt: 'open job' };
+    /* An estimate can become an open job from right here: take the deposit. */
+    var canDep = d.kind === 'estimate' && !/^(booked|closed|lost|dead|cancelled|signed-elsewhere)$/.test(st);
+    var foot = (d.share_id ? workFile(d) : '') +
+      (canDep ? '<button class="lnk" data-act="dep-doc" data-id="' + esc(d.id) + '"' +
+                (d.share_id ? ' style="margin-left:18px"' : '') + '>Take a deposit \u00b7 open job</button>' : '');
     return '<div class="card wrow" data-doc="' + esc(d.id) + '">' +
       '<div class="row"><div class="grow">' +
         '<div class="t ellipsis">' + esc(d.customer || d.number || 'Document') + '</div>' +
         '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
-        '<div class="tl-meta">' + esc(workDate(d.at)) +
+        '<div class="tl-meta">' + esc(KIND_NAME[d.kind] || d.kind || '') +
           (d.number ? ' · ' + esc(d.number) : '') +
           (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
       '</div>' +
@@ -1260,17 +1474,23 @@
         (money ? '<div class="estsum">' + money + '</div>' : '') +
         '<span class="pill ' + w.cls + '">' + w.txt + '</span>' +
       '</div></div>' +
-      (d.share_id ? '<div class="wfoot">' + workFile(d) + '</div>' : '') +
+      (foot ? '<div class="wfoot">' + foot + '</div>' : '') +
       '</div>';
   }
 
   function workDraw() {
-    var rows = WORK.rows || [];
+    var rows = (WORK.rows || []).filter(function (d) { return KIND_NAME[d.kind]; });
+    var open = openMine();
     var n = String(WORK.q || '').trim().toLowerCase().replace(/\s+/g, ' ');
     if (n) {
       var bits = n.split(' ');
       rows = rows.filter(function (d) {
         var hay = [d.customer, d.address, d.number, d.signer, d.by]
+          .join(' ').toLowerCase().replace(/\s+/g, ' ');
+        return bits.every(function (w) { return hay.indexOf(w) >= 0; });
+      });
+      if (open) open = open.filter(function (c) {
+        var hay = [c.customer, c.address, c.note, WORK.names[c.tech_id]]
           .join(' ').toLowerCase().replace(/\s+/g, ' ');
         return bits.every(function (w) { return hay.indexOf(w) >= 0; });
       });
@@ -1288,7 +1508,9 @@
        chip to look at one kind on its own. */
     html += '<div class="chips">' +
       '<button class="chip' + (WORK.filter === 'all' ? ' on' : '') +
-      '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>';
+      '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>' +
+      '<button class="chip' + (WORK.filter === 'open' ? ' on' : '') +
+      '" data-act="wk-filter" data-k="open">Open jobs ' + (open ? open.length : '\u2026') + '</button>';
     groups.forEach(function (x) {
       html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') +
         '" data-act="wk-filter" data-k="' + x.g.key + '">' +
@@ -1296,16 +1518,56 @@
     });
     html += '</div>';
 
-    var any = 0;
+    /* Open jobs have a page of their own. */
+    if (WORK.filter === 'open') {
+      if (!open) html += '<div class="empty">Loading the open jobs\u2026</div>';
+      else if (!open.length) {
+        html += '<div class="empty">' + (n ? 'Nothing matches that.'
+          : 'No open jobs. A job lands here when a deposit is taken on it.') + '</div>';
+      } else {
+        var owed = 0;
+        open.forEach(function (c) {
+          var t = Number(c.job_total) || 0, dd = Number(c.collected) || 0;
+          if (t > dd) owed += t - dd;
+        });
+        html += '<div class="hd">Open jobs \u00b7 ' + open.length +
+          (owed ? ' \u00b7 ' + estMoney(owed) + ' still to take' : '') + '</div>';
+        open.forEach(function (c) { html += openRow(c); });
+      }
+      show(html);
+      return;
+    }
+
+    /* On the main page they are one line at the top, so the papers below
+       are not pushed out of sight. */
+    if (WORK.filter === 'all' && open && open.length) {
+      html += '<div class="card tap" data-act="wk-filter" data-k="open"><div class="row"><div class="grow">' +
+        '<div class="t">Open jobs \u00b7 ' + open.length + '</div>' +
+        '<div class="s">A deposit is in, the rest is not. Tap to see them.</div></div>' +
+        '<span class="pill warn">open</span></div></div>';
+    }
+
+    /* Everything else by the day it was written, the newest day first, with
+       that day's estimates and inspections under it. */
+    var list = [];
     groups.forEach(function (x) {
       if (WORK.filter !== 'all' && WORK.filter !== x.g.key) return;
-      if (!x.list.length) return;
-      any += x.list.length;
-      html += '<div class="hd">' + x.g.label + ' \u00b7 ' + x.list.length + '</div>';
-      x.list.forEach(function (d) { html += workRow(d); });
+      list = list.concat(x.list);
+    });
+    var byDay = {}, days = [];
+    list.forEach(function (d) {
+      var k = workDay(d.at);
+      if (!byDay[k]) { byDay[k] = []; days.push(k); }
+      byDay[k].push(d);
+    });
+    days.sort(function (a, b) { return a < b ? 1 : (a > b ? -1 : 0); });
+    days.forEach(function (k) {
+      var set = byDay[k].sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); });
+      html += '<div class="hd">' + esc(dayTitle(k)) + (set.length > 1 ? ' \u00b7 ' + set.length : '') + '</div>';
+      set.forEach(function (d) { html += workRow(d); });
     });
 
-    if (!any) html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
+    if (!list.length) html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
     show(html);
   }
 
@@ -1318,6 +1580,21 @@
     API.work().then(function (rows) {
       WORK.rows = rows || [];
       workDraw();
+      /* the open jobs come in beside the papers, and never hold them up */
+      WORK.open = null;
+      API.closings().then(function (cl) {
+        WORK.open = cl || [];
+        if (state.tab === 'estimates' && document.getElementById('e_q')) workDraw();
+      }).catch(function () {
+        WORK.open = [];
+        if (state.tab === 'estimates' && document.getElementById('e_q')) workDraw();
+      });
+      if (isOffice()) {
+        API.crew().then(function (cr) {
+          (cr || []).forEach(function (p) { WORK.names[p.id || p.person_id] = p.name; });
+          if (state.tab === 'estimates' && document.getElementById('e_q') && WORK.filter === 'open') workDraw();
+        }).catch(function () {});
+      }
     }).catch(gate);
   }
 
@@ -1446,6 +1723,8 @@
     h += '<div class="actions">' +
       '<button class="btn primary" data-act="est-save">Save</button>' +
       (estDraft.id ? '<button class="btn" data-act="est-send">Send it to him to sign</button>' : '') +
+      (estDraft.id && !/^(booked|closed|lost)$/.test(estStatusNow())
+        ? '<button class="btn" data-act="dep-doc" data-id="' + esc(estDraft.id) + '">Take a deposit \u00b7 move to open jobs</button>' : '') +
       '<button class="btn ghost" data-act="est-list">Back</button>' +
       '</div>';
     show(h);
@@ -2259,6 +2538,8 @@
       '<div class="esttotal"><span>Accepted</span><b>' + estMoney(took) + '</b></div>' +
       (d.signature ? '<div class="hd">His signature</div><div class="card"><img class="sigimg" src="' + esc(d.signature) + '" alt="signature"></div>' : '') +
       '<div class="actions">' +
+        (/^(booked|closed|lost)$/.test(String(d.status || '')) ? ''
+          : '<button class="btn primary" data-act="dep-doc" data-id="' + esc(d.id) + '">Take a deposit \u00b7 move to open jobs</button>') +
         '<a class="btn quiet" href="' + esc(estLink(d)) + '" target="_blank" rel="noopener">Open the signed page</a>' +
         '<button class="btn ghost" data-act="est-list">Back</button>' +
       '</div>');
@@ -3131,8 +3412,8 @@
         (r.phone ? '<a class="lnk" href="tel:' + esc(tel(r.phone)) + '">Call</a>' : '') +
         (r.phone ? '<a class="lnk" href="sms:' + esc(tel(r.phone)) + '?&body=' + encodeURIComponent(note) + '">Text</a>' : '') +
         (isDoc && r.share_id ? '<a class="lnk" target="_blank" rel="noopener" href="sign.html?d=' + esc(r.share_id) + '">The estimate</a>' : '') +
-        '<button class="lnk" data-act="chase-won" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Got it</button>' +
-        '<button class="lnk danger" data-act="chase-lost" data-id="' + esc(id) + '" data-doc="' + (isDoc ? 1 : 0) + '">Dead</button>' +
+        '<button class="lnk" data-act="chase-won" data-id="' + esc(id) + '" data-isdoc="' + (isDoc ? 1 : 0) + '">Got it</button>' +
+        '<button class="lnk danger" data-act="chase-lost" data-id="' + esc(id) + '" data-isdoc="' + (isDoc ? 1 : 0) + '">Dead</button>' +
       '</div></div>';
   }
 
@@ -3788,6 +4069,7 @@
   document.addEventListener('change', function (ev) {
     var id = ev.target && ev.target.id;
     if (id === 'c_method' || id === 'c_coll' || id === 'c_fee' || id === 'c_tip') payBlock();
+    if (id === 'c_status') closeMode();
   });
 
   document.addEventListener('keydown', function (ev) {
@@ -3804,7 +4086,7 @@
     if (tab) {
       keepCatch();
       PH.thread = null; PH.card = null; PH.compose = false;
-      state.tab = tab.getAttribute('data-tab'); state.tomorrow = false; mark('tab'); render(); return;
+      state.tab = tab.getAttribute('data-tab'); state.tomorrow = false; PAY.off = 0; mark('tab'); render(); return;
     }
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
@@ -3820,7 +4102,9 @@
     if (jb && isOffice()) { jobSheet(jb.getAttribute('data-job')); return; }
 
     var doc = ev.target.closest && ev.target.closest('[data-doc]');
-    if (doc) { estOpen(doc.getAttribute('data-doc')); return; }
+    if (doc && !ev.target.closest('[data-act]') && !ev.target.closest('a[href]')) {
+      estOpen(doc.getAttribute('data-doc')); return;
+    }
 
     var th = ev.target.closest && ev.target.closest('[data-thread]');
     if (th) { threadScreen(th.getAttribute('data-thread'), th.getAttribute('data-who')); return; }
@@ -3918,6 +4202,11 @@
     else if (a === 'sq-fail') sqFail();
     else if (a === 'sq-connect') sqConnect();
     else if (a === 'go-pay') payScreen();
+    else if (a === 'pay-week') {
+      var pwd = Number(act.getAttribute('data-d'));
+      PAY.off = pwd === 0 ? 0 : Math.max(0, PAY.off + pwd);
+      payScreen();
+    }
     else if (a === 'go-chase') chaseScreen();
     else if (a === 'job-save') jobSave();
     else if (a === 'go-guide') guideScreen();
@@ -3954,7 +4243,7 @@
     else if (a === 'as-off') stopSeeAs();
     else if (a === 'chase-won' || a === 'chase-lost') {
       act.disabled = true; act.textContent = '\u2026';
-      chaseSet(a, act.getAttribute('data-id'), act.getAttribute('data-doc') === '1')
+      chaseSet(a, act.getAttribute('data-id'), act.getAttribute('data-isdoc') === '1')
         .catch(function (e) { act.disabled = false; alert(e.message); });
     }
     else if (a === 'go-calls') callsScreen();
@@ -4097,6 +4386,34 @@
       if (sd && sd.id) API.docSent(sd.id).catch(function () {});
     }
     else if (a === 'newclosing') closingForm();
+    else if (a === 'dep-doc') {
+      var dpid = act.getAttribute('data-id');
+      var dpGo = function (d) {
+        depositFrom({ id: d.id, customer: (d.customer || {}).name || '',
+                      address: (d.customer || {}).address || '',
+                      total: estTotalOf(d), number: d.number || '' });
+      };
+      if (estDraft && estDraft.id === dpid && document.getElementById('e_name')) {
+        /* the estimate is open and may have been changed: save it, then go */
+        estSave(dpGo);
+      } else {
+        var dpr = (WORK.rows || []).filter(function (x) { return x.id === dpid; })[0];
+        var dod = state.openDoc && state.openDoc.id === dpid ? state.openDoc : null;
+        if (dpr) depositFrom(dpr);
+        else if (dod) {
+          var dpl = dod.payload || {};
+          depositFrom({ id: dpid, customer: (dpl.customer || {}).name || '',
+                        address: (dpl.customer || {}).address || '',
+                        total: dod.total || 0, number: dod.number || '' });
+        }
+        else depositFrom({ id: dpid });
+      }
+    }
+    else if (a === 'open-close') {
+      var ocid = act.getAttribute('data-id');
+      var ocr = (WORK.open || []).filter(function (x) { return x.id === ocid; })[0];
+      if (ocr) openClose(ocr);
+    }
     else if (a === 'saveclosing') saveClosing();
     else if (a === 'theme') {
       var cur = document.documentElement.getAttribute('data-theme');
