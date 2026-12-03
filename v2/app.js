@@ -3718,12 +3718,14 @@
      Each card is one thing waiting: what it is, where it would go, and the
      exact words. He can change the words, send it, or throw it away. */
   var WA = { items: [] };
-  var WA_KIND = { intake: 'New jobs', ticket_out: 'Ticket', lead_out: 'New lead', closing_out: 'Closing', closing_crew: 'Closing',
+  var WA_KIND = { intake: 'New jobs', ticket_out: 'Ticket', lead_out: 'From a call', closing_out: 'Closing', closing_crew: 'Closing',
                   answer: 'Answer', forward: 'Pass it on', customer: 'To the customer',
                   file_closing: 'Closed in WhatsApp', notice: 'Heads up' };
   var WA_GROUP_KIND = [['unknown', 'Not set'], ['dispatch', 'A dispatch company'], ['crew_board', 'A technician’s jobs board'],
                        ['crew_closings', 'A technician’s closings'], ['owner_board', 'My own board'], ['office', 'The office'],
-                       ['sub', 'A subcontractor'], ['leads', 'Where tickets from AI calls go'], ['ignore', 'Leave it alone']];
+                       ['sub', 'A subcontractor'], ['calls_booked', 'Calls: jobs booked on the phone'],
+                       ['calls_callback', 'Calls: customers to call back'], ['calls_update', 'Calls: updates and calls coming in'],
+                       ['ignore', 'Leave it alone']];
   var WA_STYLE = [['full', 'The full ticket'], ['short', 'The short block'], ['bare', 'Only the task, the place and the time']];
 
   function waFlag(f) {
@@ -3843,7 +3845,7 @@
     Promise.all([API.waQueue('pending'), API.waStatus().catch(function () { return null; })]).then(function (r) {
       if (VIEW.name !== 'wa') return;
       WA.items = r[0] || [];
-      var html = waLink(r[1]);
+      var html = waLink(r[1]) + waCalls(r[1]);
       html += '<div class="hd">Waiting for your OK' + (WA.items.length ? ' · ' + WA.items.length : '') + '</div>';
       if (!WA.items.length) html += '<div class="empty">Nothing is waiting for you.</div>';
       WA.items.forEach(function (q) { html += waCard(q); });
@@ -3895,6 +3897,31 @@
       .catch(function (e) { act.disabled = false; alert(e.message); });
   }
 
+  /* What comes from phone calls is the one thing that goes out without him.
+     It can only go to the three groups he marked for it, and he can make it
+     wait again from here. */
+  function waCalls(st) {
+    if (!st || !st.relay) return '';
+    var cg = st.call_groups || {}, on = !!st.auto_calls;
+    var line = function (label, kind) {
+      var g = (cg[kind] || [])[0];
+      return '<div class="s wa-sum">' + esc(label) + ' \u2192 ' +
+        (g ? esc(g.name || 'a group with no name') + (g.speak ? '' : ' (writing is switched off there)') : 'no group chosen yet') + '</div>';
+    };
+    return '<div class="card wa wa-calls"><div class="t">From phone calls</div>' +
+      '<div class="s">' + (on ? 'These go out on their own, without waiting for you.' : 'These wait for your OK, like everything else.') + '</div>' +
+      line('A job booked on a call', 'calls_booked') + line('A customer to call back', 'calls_callback') +
+      line('A call update, and a call coming in', 'calls_update') +
+      (role() === 'owner' ? '<button class="btn quiet" data-act="wa-auto-calls" data-on="' + (on ? '0' : '1') + '">' +
+        (on ? 'Make them wait for my OK' : 'Let them go out on their own') + '</button>' : '') + '</div>';
+  }
+
+  function waAutoCalls(act) {
+    act.disabled = true;
+    API.waAutoCalls(act.getAttribute('data-on') === '1').then(function () { waScreen(true); })
+      .catch(function (e) { act.disabled = false; alert(e.message); });
+  }
+
   function waGroupsScreen() {
     mark('wagroups');
     titleEl.textContent = 'The bot’s groups';
@@ -3902,7 +3929,8 @@
     Promise.all([API.waGroups(), API.crew().catch(function () { return []; })]).then(function (r) {
       var groups = r[0] || [], crew = (r[1] || []).filter(function (p) { return p.role !== 'office'; });
       var html = '<div class="card"><div class="s">The bot reads a group only if you switch reading on, and writes in it only ' +
-        'if you switch writing on — and even then only what you approved. Every other chat is left alone.</div></div>';
+        'if you switch writing on. In the three calls groups it then posts what comes from phone calls on its own; ' +
+        'everywhere else it posts only what you approved. Every other chat is left alone.</div></div>';
       if (!groups.length) html += '<div class="empty">No groups yet. They show up here once the bot’s number is added to them.</div>';
       groups.forEach(function (g) {
         html += '<div class="card wag" data-g="' + esc(g.id) + '"><div class="t">' + esc(g.name || 'A group with no name') + '</div>' +
@@ -3914,7 +3942,7 @@
           '<label class="f"><span>How his tickets are written</span><select class="wag-style">' + WA_STYLE.map(function (k) {
             return '<option value="' + k[0] + '"' + ((g.ticket_style || 'full') === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>'; }).join('') + '</select></label>' +
           '<label class="wa-t"><input type="checkbox" class="wag-listen"' + (g.listen ? ' checked' : '') + '><span>The bot reads this group</span></label>' +
-          '<label class="wa-t"><input type="checkbox" class="wag-speak"' + (g.speak ? ' checked' : '') + '><span>The bot may write here, after I approve</span></label>' +
+          '<label class="wa-t"><input type="checkbox" class="wag-speak"' + (g.speak ? ' checked' : '') + '><span>The bot may write here</span></label>' +
           '<button class="btn" data-act="wa-g-save">Save</button></div>';
       });
       show(html);
@@ -4231,6 +4259,7 @@
     else if (a === 'wa-relay-yes') waRelay(act, true);
     else if (a === 'wa-relay-no') waRelay(act, false);
     else if (a === 'wa-phone-save') waPhoneSave(act);
+    else if (a === 'wa-auto-calls') waAutoCalls(act);
     else if (a === 'go-settings') settingsScreen();
     else if (a === 'brand-save') brandSave();
     else if (a === 'go-crew') { state.asPerson = null; crewScreen(); }
