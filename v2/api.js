@@ -192,6 +192,8 @@
     waGroupPut: function (id, patch) { return rpc('wa_group_put', { p_key: deviceKey(), p_id: id, p_patch: patch }); },
     waStatus: function () { return rpc('wa_status', { p_key: deviceKey() }); },
     waTicketsFor: function (day) { return rpc('wa_tickets_for', { p_key: deviceKey(), p_day: day }); },
+    waRelayDecide: function (fp, ok) { return rpc('wa_relay_decide', { p_key: deviceKey(), p_fp: fp, p_ok: !!ok }); },
+    waBotPhone: function (phone) { return rpc('wa_bot_phone', { p_key: deviceKey(), p_phone: phone }); },
 
     jobReviewed: function (id) { return rpc('job_reviewed', { p_key: deviceKey(), p_job: id }); },
 
