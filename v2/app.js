@@ -3557,9 +3557,20 @@
 
   /* Standing in his shoes means his app, not a summary of it: his tabs,
      his screens, his data. The bar at the top is the only difference. */
+  /* Stepping into a man's app, or back out of it, starts from clean lists.
+     What was loaded a moment ago belonged to somebody else, and one man's
+     papers must never show up under another man's name. */
+  function asFresh() {
+    WORK.rows = null; WORK.open = null; WORK.filter = 'all'; WORK.q = '';
+    PAY.off = 0;
+    CHASE.rows = null;
+    PH.src = null; PH.contacts = null; PH.threads = null; PH.thread = null; PH.card = null;
+  }
+
   function seeAs(id, name) {
     window.AS_PERSON = id;
     state.asName = name;
+    asFresh();
     state.tab = 'today';
     render();
   }
@@ -3567,6 +3578,7 @@
   function stopSeeAs() {
     window.AS_PERSON = null;
     state.asName = '';
+    asFresh();
     state.tab = 'today';
     render();
   }
