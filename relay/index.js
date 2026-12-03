@@ -114,6 +114,19 @@ function remember(m) {
   if (recent.size > 3000) recent.delete(recent.keys().next().value);
 }
 const groupNames = new Map();
+/* The groups this number is in, by name. They are told to the app so a group
+   can be set up there before anyone has written in it. Names only. */
+export function groupList(all) {
+  const list = Array.isArray(all) ? all : Object.values(all || {});
+  return list.filter((g) => g && isJidGroup(g.id)).map((g) => ({ id: g.id, name: String(g.subject || '').slice(0, 200) }));
+}
+async function tellGroups(list) {
+  try {
+    for (const g of list) if (g.name) groupNames.set(g.id, g.name);
+    for (let i = 0; i < list.length; i += 200) await call('groups', { groups: list.slice(i, i + 200) });
+    if (list.length) log.info({ n: list.length }, 'groups told');
+  } catch (e) { log.warn({ err: e.message }, 'groups not told'); }
+}
 
 /* Wait at the door until the owner lets this server in, then ask which
    number the bot is on. Both answers come from the app, not from a file. */
@@ -174,6 +187,8 @@ async function start() {
       log.info('linked and online');
       await tellState({ state: 'open', me: phoneOf(sock.user?.id) });
       drain().catch(() => {});
+      sock.groupFetchAllParticipating().then((all) => tellGroups(groupList(all)))
+        .catch((e) => log.warn({ err: e.message }, 'groups not read'));
     }
     if (u.connection === 'close') {
       open = false;
@@ -189,7 +204,13 @@ async function start() {
     }
   });
 
-  sock.ev.on('groups.update', (ups) => { for (const g of ups) if (g.id && g.subject) groupNames.set(g.id, g.subject); });
+  sock.ev.on('groups.update', (ups) => {
+    const named = ups.filter((g) => g.id && g.subject);
+    for (const g of named) groupNames.set(g.id, g.subject);
+    if (named.length) tellGroups(groupList(named));
+  });
+  /* the number was added to a group */
+  sock.ev.on('groups.upsert', (gs) => { tellGroups(groupList(gs)); });
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify') return;                        // old history is not replayed into the system
