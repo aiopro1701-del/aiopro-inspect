@@ -2773,7 +2773,7 @@
       if (then) then();
       contactsHydrate(PH.contacts, function (changed) {
         PH.busy = false;
-        if (!changed) return;
+        if (!changed || !PH.src) return;
         PH.contacts = contactsBuild(PH.src.rows, PH.src.threads);
         if (phOn('contacts')) contactsList();
         else if (PH.compose) composeList();
@@ -2906,7 +2906,10 @@
   }
   function callsFetch() {
     if (PH.callsSrv === false) return Promise.resolve();
-    return API.rpc('calls_for', { p_key: API.key() }).then(function (rows) {
+    /* In another man's app the list is his: his calls and nobody else's. */
+    var ask = window.AS_PERSON ? API.viewAs(window.AS_PERSON, 'calls')
+                               : API.rpc('calls_for', { p_key: API.key() });
+    return ask.then(function (rows) {
       PH.callsSrv = true;
       (rows || []).forEach(function (c) { srvCallKeep(c); });
     }).catch(function (e) {
@@ -3004,6 +3007,9 @@
   }
   function schedFetch() {
     function mine() { return schedLocal().map(schedShape); }
+    /* What is waiting to go out from this phone is mine. It has no place in
+       another man's app. */
+    if (window.AS_PERSON) { PH.sched = []; return Promise.resolve(PH.sched); }
     if (PH.schedSrv === false) { PH.sched = mine(); return Promise.resolve(PH.sched); }
     return API.rpc('msg_scheduled', { p_key: API.key() }).then(function (rows) {
       PH.schedSrv = true;
@@ -3565,6 +3571,7 @@
     PAY.off = 0;
     CHASE.rows = null;
     PH.src = null; PH.contacts = null; PH.threads = null; PH.thread = null; PH.card = null;
+    PH.srvCalls = []; PH.callsSrv = null; PH.sched = []; PH.compose = false; PH.busy = false;
   }
 
   function seeAs(id, name) {
