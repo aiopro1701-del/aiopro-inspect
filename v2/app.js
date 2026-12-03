@@ -96,9 +96,10 @@
       var jobs = r[0] || [], review = r[1] || [];
       var html = '';
       var waN = office && r[2] ? Number(r[2].pending || 0) : 0;
-      if (waN) {
+      var waSrv = office && r[2] && r[2].relay_pending ? 1 : 0;
+      if (waN || waSrv) {
         html += '<div class="card wa-go" data-act="go-wa"><div class="row"><div class="grow">' +
-          '<div class="t">WhatsApp \u00b7 ' + waN + ' waiting for your OK</div>' +
+          '<div class="t">WhatsApp \u00b7 ' + (waN ? waN + ' waiting for your OK' : 'a server is asking to be let in') + '</div>' +
           '<div class="s">Nothing goes out until you look.</div></div><span class="pill warn">open</span></div></div>';
       }
 
@@ -3226,9 +3227,36 @@
       (t.from ? ' · ' + waClock(t.from) + (t.to ? '–' + waClock(t.to) : '') : '');
   }
 
+  /* The server that holds the WhatsApp link has no password. It asks, and it
+     is let in from here - by the owner, looking at where it called from. */
+  function waServer(st) {
+    var p = st.relay_pending, owner = role() === 'owner', h = '';
+    if (p) {
+      h += '<div class="card wa"><div class="t">A server is asking to be the bot\u2019s link</div>' +
+        '<div class="s wa-sum">It called from ' + esc(p.ip || 'an unknown address') +
+        '. Let it in only if that is the address of your own server.</div>' +
+        '<div class="wa-code">' + esc(p.fp || '') + '</div>' +
+        (owner ? '<button class="btn primary" data-act="wa-relay-yes" data-fp="' + esc(p.fp || '') + '">It is mine \u2014 let it in</button>' +
+                 '<button class="btn quiet" data-act="wa-relay-no" data-fp="' + esc(p.fp || '') + '">Not mine</button>'
+               : '<div class="s">Only the owner can let it in.</div>') + '</div>';
+    }
+    if (!st.relay) return h + (p ? '' : '<div class="card"><div class="s">No server is linked to the bot yet.</div></div>');
+    if (!st.bot_phone) {
+      h += '<div class="card wa"><div class="t">The bot\u2019s WhatsApp number</div>' +
+        (owner ? '<label class="f"><span>The new number the bot will live on</span>' +
+                 '<input id="wa_phone" type="tel" inputmode="tel" autocomplete="off" placeholder="(314) 555-0100"></label>' +
+                 '<button class="btn primary" data-act="wa-phone-save">Save the number</button>'
+               : '<div class="s">Waiting for the owner to set it.</div>') + '</div>';
+    }
+    return h;
+  }
+
   function waLink(st) {
-    var l = (st && st.link) || null;
-    if (!l) return '<div class="card"><div class="s">The bot is not connected to WhatsApp yet.</div></div>';
+    st = st || {};
+    var l = st.link || null;
+    var top = waServer(st);
+    if (!st.relay || !st.bot_phone) return top;
+    if (!l) return top + '<div class="card"><div class="s">The server is linked. Waiting for it to reach WhatsApp.</div></div>';
     if (l.state === 'pairing' && l.code) {
       return '<div class="card"><div class="t">Link the bot’s phone</div>' +
         '<div class="s" style="margin-top:6px">On the phone that holds the bot’s number: WhatsApp &rsaquo; Linked devices &rsaquo; ' +
@@ -3332,6 +3360,21 @@
         [].forEach.call(card.querySelectorAll('button'), function (b) { b.disabled = false; });
         act.textContent = was; alert(e.message);
       });
+  }
+
+  function waRelay(act, ok) {
+    var card = act.closest('.wa');
+    [].forEach.call(card.querySelectorAll('button'), function (b) { b.disabled = true; });
+    API.waRelayDecide(act.getAttribute('data-fp'), ok).then(function () { waScreen(true); })
+      .catch(function (e) { [].forEach.call(card.querySelectorAll('button'), function (b) { b.disabled = false; }); alert(e.message); });
+  }
+
+  function waPhoneSave(act) {
+    var el = document.getElementById('wa_phone'), v = el ? el.value.trim() : '';
+    if (!v) { alert('Type the number first.'); return; }
+    act.disabled = true;
+    API.waBotPhone(v).then(function () { waScreen(true); })
+      .catch(function (e) { act.disabled = false; alert(e.message); });
   }
 
   function waGroupsScreen() {
@@ -3640,6 +3683,9 @@
     else if (a === 'wa-groups') waGroupsScreen();
     else if (a === 'wa-g-save') waGroupSave(act);
     else if (a === 'wa-tix') waTickets(act);
+    else if (a === 'wa-relay-yes') waRelay(act, true);
+    else if (a === 'wa-relay-no') waRelay(act, false);
+    else if (a === 'wa-phone-save') waPhoneSave(act);
     else if (a === 'go-settings') settingsScreen();
     else if (a === 'brand-save') brandSave();
     else if (a === 'go-crew') { state.asPerson = null; crewScreen(); }
