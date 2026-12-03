@@ -1,0 +1,23 @@
+[Unit]
+Description=AIO Pro WhatsApp relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=wabot
+Group=wabot
+WorkingDirectory=/opt/wa-relay/relay
+EnvironmentFile=/etc/wa-relay.env
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=5
+StateDirectory=wa-relay
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+MemoryMax=400M
+
+[Install]
+WantedBy=multi-user.target
