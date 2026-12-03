@@ -69,6 +69,11 @@ h2{font-size:12px;font-weight:800;color:var(--faint);text-transform:uppercase;
 .find .n{margin-top:8px;white-space:pre-wrap}
 .shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:12px}
 .shots img{width:100%;height:auto;border-radius:10px;display:block;border:1px solid var(--line)}
+.txt{white-space:pre-wrap}
+.li{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li b{white-space:nowrap}
+.li.tot{font-weight:800;font-size:17px}
 
 .terms{font-size:13.5px;color:var(--muted)}
 .terms p{margin:0 0 10px}
@@ -120,7 +125,7 @@ input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(
 
   function day(s) {
     if (!s) return '';
-    var d = new Date(s);
+    var d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? s + 'T12:00:00' : s);
     if (isNaN(d)) return String(s).slice(0, 10);
     return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   }
@@ -156,9 +161,24 @@ input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(
         esc(e.message) + '</div></div>';
     });
 
+  /* A report written in the old app keeps its own shape: named parts of the
+     chimney, each with a status, what was seen and what to do about it. */
+  function oldItems(pl) {
+    var map = { defect: 'defect', monitor: 'monitor', scheduled: 'monitor', ok: 'ok' };
+    return (pl.components || []).map(function (c, n) {
+      return { key: 'old' + n, label: c.name || '',
+               verdict: map[String(c.status || '').toLowerCase()] || 'monitor',
+               note: c.condition || '', todo: c.recommended || '' };
+    });
+  }
+  function usd(n) {
+    return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
   function draw(doc, photos) {
     var b = doc.brand || {}, pl = doc.payload || {}, cust = pl.customer || {};
-    var items = (pl.items || []).filter(function (i) { return i.verdict; });
+    var old = !pl.items && Array.isArray(pl.components);
+    var items = (old ? oldItems(pl) : (pl.items || [])).filter(function (i) { return i.verdict; });
     items.sort(function (x, y) {
       var a = RANK[x.verdict], c = RANK[y.verdict];
       return (a == null ? 3 : a) - (c == null ? 3 : c);
@@ -175,14 +195,14 @@ input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(
         '<div><div class="nm">' + esc(b.name || 'AIO Pro Chimney') + '</div>' +
         '<div class="kind">Chimney inspection report</div></div>' +
         '<div class="no">' + (doc.number || pl.no ? '<b>#' + esc(doc.number || pl.no) + '</b>' : '') +
-          esc(day(pl.when || doc.created_at)) + '</div>' +
+          esc(day(pl.when || pl.date || doc.created_at)) + '</div>' +
       '</div><div class="wrap">';
 
     h += '<div class="facts">' +
       '<div><span>Prepared for</span><b>' + esc(cust.name || '—') + '</b></div>' +
-      '<div><span>Date of visit</span><b>' + esc(day(pl.when || doc.created_at) || '—') + '</b></div>' +
-      '<div><span>Property</span><b>' + esc(cust.address || '—') + '</b></div>' +
-      '<div><span>Inspected by</span><b>' + esc(pl.by || b.name || 'AIO Pro Chimney') + '</b></div>' +
+      '<div><span>Date of visit</span><b>' + esc(day(pl.when || pl.date || doc.created_at) || '—') + '</b></div>' +
+      '<div><span>Property</span><b>' + esc(cust.address || cust.addr || '—') + '</b></div>' +
+      '<div><span>Inspected by</span><b>' + esc(pl.by || pl.preparedBy || b.name || 'AIO Pro Chimney') + '</b></div>' +
       '</div>';
 
     h += '<div class="tally">' +
@@ -190,6 +210,24 @@ input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(
       '<div class="t-watch"><b>' + n.monitor + '</b><small>to watch</small></div>' +
       '<div class="t-ok"><b>' + n.ok + '</b><small>in good order</small></div>' +
       '</div>';
+
+    if (old) {
+      if (pl.summary) h += '<h2>Summary</h2><div class="card txt">' + esc(pl.summary) + '</div>';
+      var ap = pl.appliance || {}, pr = pl.property || {};
+      var sys = [['Level of inspection', pl.modeName], ['Appliance', ap.type], ['Fuel', ap.fuel],
+                 ['Make and model', ap.makeModel], ['Stories', pr.stories], ['Roof', pr.roof],
+                 ['Room', pr.roomLocation], ['System location', pr.systemLocation]]
+        .filter(function (r) { return r[1] != null && String(r[1]).trim() !== ''; });
+      if (sys.length) {
+        if (sys.length % 2) sys.push(['', '']);
+        h += '<h2>The system</h2><div class="facts">' + sys.map(function (r) {
+          return '<div><span>' + esc(r[0]) + '</span><b>' + esc(r[1]) + '</b></div>';
+        }).join('') + '</div>';
+      }
+      if (pl.levelOfInspection) {
+        h += '<div class="terms" style="margin-top:12px"><p>' + esc(pl.levelOfInspection) + '</p></div>';
+      }
+    }
 
     if (!items.length) {
       h += '<div class="card">Nothing was recorded on this visit.</div>';
@@ -202,11 +240,42 @@ input[type=text]{width:100%;font:inherit;padding:13px 14px;border:1px solid var(
           '<div class="t">' + esc(i.label || i.key) + '</div>' +
           (i.stage ? '<div class="st">' + esc(i.stage) + '</div>' : '') +
           (i.note ? '<div class="n">' + esc(i.note) + '</div>' : '') +
+          (i.todo ? '<div class="n"><b>Recommended:</b> ' + esc(i.todo) + '</div>' : '') +
           (shots.length ? '<div class="shots">' + shots.map(function (d) {
             return '<img src="' + esc(d) + '" alt="">';
           }).join('') + '</div>' : '') +
           '</div>';
       });
+    }
+
+    if (old && pl.conclusion) {
+      h += '<h2>Conclusion and recommendations</h2><div class="card txt">' + esc(pl.conclusion) + '</div>';
+    }
+
+    /* photos that belong to the visit as a whole, not to one finding */
+    var used = {}, rest = [];
+    items.forEach(function (i) { if (byItem[i.key]) used[i.key] = 1; });
+    Object.keys(byItem).forEach(function (k) { if (!used[k]) rest = rest.concat(byItem[k]); });
+    if (rest.length) {
+      h += '<h2>Photographs</h2><div class="shots">' + rest.map(function (d) {
+        return '<img src="' + esc(d) + '" alt="">';
+      }).join('') + '</div>';
+    }
+
+    if (old && (pl.lineItems || []).length) {
+      h += '<h2>Charges</h2><div class="card">' + pl.lineItems.map(function (l) {
+        return '<div class="li"><span>' + esc(l.description || '') +
+          (Number(l.qty) > 1 ? ' x ' + esc(l.qty) : '') + '</span><b>' + usd(l.amount) + '</b></div>';
+      }).join('') +
+        (Number(pl.discount) ? '<div class="li"><span>Discount</span><b>-' + usd(pl.discount) + '</b></div>' : '') +
+        '<div class="li tot"><span>Total</span><b>' + usd(pl.total) + '</b></div>' +
+        (Number(pl.paid) ? '<div class="li"><span>Paid' + (pl.paidHow ? ' (' + esc(pl.paidHow) + ')' : '') +
+          '</span><b>' + usd(pl.paid) + '</b></div>' : '') +
+        '</div>';
+    }
+
+    if (old && pl.limitations) {
+      h += '<h2>Limitations</h2><div class="terms"><p>' + esc(pl.limitations) + '</p></div>';
     }
 
     h += '<h2>Terms and conditions</h2><div class="terms">' +
