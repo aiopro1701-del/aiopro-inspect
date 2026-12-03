@@ -1,0 +1,17 @@
+{
+  "name": "aiopro-wa-relay",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "baileys": "7.0.0",
+    "pino": "10.4.0"
+  }
+}
