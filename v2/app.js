@@ -84,10 +84,17 @@
     var d = today();
     var work = [API.jobs(d, d)];
     if (office) work.push(API.reviewQueue().catch(function () { return []; }));
+    if (office) work.push(API.waStatus ? API.waStatus().catch(function () { return null; }) : Promise.resolve(null));
 
     Promise.all(work).then(function (r) {
       var jobs = r[0] || [], review = r[1] || [];
       var html = '';
+      var waN = office && r[2] ? Number(r[2].pending || 0) : 0;
+      if (waN) {
+        html += '<div class="card wa-go" data-act="go-wa"><div class="row"><div class="grow">' +
+          '<div class="t">WhatsApp \u00b7 ' + waN + ' waiting for your OK</div>' +
+          '<div class="s">Nothing goes out until you look.</div></div><span class="pill warn">open</span></div></div>';
+      }
 
       if (office && review.length) {
         html += '<div class="hd">Booked by the crew &middot; needs you</div>';
@@ -3146,6 +3153,7 @@
       '<button class="btn" data-act="alljobs">The whole board</button>' +
       '<button class="btn" data-act="go-calls">Calls to return</button>' +
       '<button class="btn" data-act="go-chase">Waiting on an answer</button>' +
+      '<button class="btn" data-act="go-wa">WhatsApp bot</button>' +
       '<div class="hd">On site</div>' +
       '<button class="btn quiet" data-act="newclosing">Close a job</button>' +
       '<button class="btn quiet" data-act="inspect">Start an inspection</button>' +
@@ -3155,6 +3163,193 @@
       '<div style="height:18px"></div>' +
       '<button class="btn quiet" data-act="theme">Switch light / dark</button>' +
       '<button class="btn ghost" data-act="unpair">Unpair this phone</button>');
+  }
+
+  /* ---------- the WhatsApp bot ----------
+     Nothing the bot writes leaves until it has been through this screen.
+     Each card is one thing waiting: what it is, where it would go, and the
+     exact words. He can change the words, send it, or throw it away. */
+  var WA = { items: [] };
+  var WA_KIND = { intake: 'New jobs', ticket_out: 'Ticket', lead_out: 'New lead', closing_out: 'Closing', closing_crew: 'Closing',
+                  answer: 'Answer', forward: 'Pass it on', customer: 'To the customer',
+                  file_closing: 'Closed in WhatsApp', notice: 'Heads up' };
+  var WA_GROUP_KIND = [['unknown', 'Not set'], ['dispatch', 'A dispatch company'], ['crew_board', 'A technician’s jobs board'],
+                       ['crew_closings', 'A technician’s closings'], ['owner_board', 'My own board'], ['office', 'The office'],
+                       ['sub', 'A subcontractor'], ['leads', 'Where tickets from AI calls go'], ['ignore', 'Leave it alone']];
+  var WA_STYLE = [['full', 'The full ticket'], ['short', 'The short block'], ['bare', 'Only the task, the place and the time']];
+
+  function waFlag(f) {
+    f = String(f || '');
+    if (f.indexOf('out_of_state:') === 0) return 'in ' + f.split(':')[1];
+    if (f.indexOf('state_fixed:') === 0) return 'state fixed by ZIP';
+    return ({ not_chimney: 'not chimney work', no_phone: 'no phone', time_unclear: 'time unclear',
+              no_day: 'no date', no_time: 'no time', no_zip: 'no ZIP', no_address: 'no address',
+              no_customer: 'no name' })[f] || '';
+  }
+  function waClock(t) {
+    t = String(t || '').slice(0, 5);
+    if (!t) return '';
+    var h = Number(t.slice(0, 2)), m = t.slice(3, 5);
+    return ((h % 12) || 12) + (m !== '00' ? ':' + m : '') + (h >= 12 ? ' PM' : ' AM');
+  }
+  function waWhen(t) {
+    return (t.day ? pretty(String(t.day).slice(0, 10)) : 'No date') +
+      (t.from ? ' · ' + waClock(t.from) + (t.to ? '–' + waClock(t.to) : '') : '');
+  }
+
+  function waLink(st) {
+    var l = (st && st.link) || null;
+    if (!l) return '<div class="card"><div class="s">The bot is not connected to WhatsApp yet.</div></div>';
+    if (l.state === 'pairing' && l.code) {
+      return '<div class="card"><div class="t">Link the bot’s phone</div>' +
+        '<div class="s" style="margin-top:6px">On the phone that holds the bot’s number: WhatsApp &rsaquo; Linked devices &rsaquo; ' +
+        'Link a device &rsaquo; Link with phone number instead, and type this code.</div>' +
+        '<div class="wa-code">' + esc(String(l.code).replace(/^(.{4})(.{4})$/, '$1-$2')) + '</div></div>';
+    }
+    if (l.state === 'open') return '<div class="wa-on">Connected' + (l.me ? ' · ' + esc(l.me) : '') + '</div>';
+    if (l.state === 'logged_out') return '<div class="card"><div class="err">WhatsApp unlinked the bot. It has to be linked again.</div></div>';
+    return '<div class="wa-on off">Not connected right now — trying again</div>';
+  }
+
+  function waCard(q) {
+    var k = q.kind, p = q.payload || {}, failed = q.status === 'failed';
+    var sends = k !== 'file_closing' && k !== 'notice' && k !== 'intake';
+    var id = esc(q.id);
+    var to = q.channel === 'sms' ? 'Text to ' + esc(q.to_phone || '') : (q.group ? 'To: ' + esc(q.group) : '');
+    var h = '<div class="card wa" data-wa="' + id + '">' +
+      '<div class="row"><div class="grow"><div class="t" dir="auto">' + esc(q.title) + '</div>' +
+      (sends && to ? '<div class="s">' + to + '</div>' : (k === 'intake' && q.group ? '<div class="s">' + esc(q.group) + '</div>' : '')) +
+      '</div><span class="pill ' + (failed ? 'bad' : 'warn') + '">' + (failed ? 'not sent' : esc(WA_KIND[k] || k)) + '</span></div>';
+    if (q.summary) h += '<div class="s wa-sum" dir="auto">' + esc(q.summary) + '</div>';
+    if (failed && q.error) h += '<div class="err">' + esc(q.error) + '</div>';
+
+    if (k === 'intake') {
+      var ts = q.tickets || [];
+      if (p.claimed != null && Number(p.claimed) !== ts.length) {
+        h += '<div class="s" style="margin-top:8px"><span class="pill warn">They said ' + esc(p.claimed) + ' · ' + ts.length + ' here</span></div>';
+      }
+      ts.forEach(function (t) {
+        var fl = (t.flags || []).map(waFlag).filter(Boolean).map(function (x) { return '<span class="pill bad">' + esc(x) + '</span>'; }).join(' ');
+        h += '<label class="wa-t"><input type="checkbox" class="wa-pick" value="' + esc(t.id) + '" checked>' +
+          '<span class="grow"><b>' + esc(t.customer || 'No name') + '</b> · ' + esc(waWhen(t)) + '<br>' +
+          esc(t.address || '') + '<br><span class="s">' + esc(t.description || '') + '</span><br>' +
+          '<span class="s">' + esc(t.company || '') + ' ' + esc(t.ticket_id || '') + '</span>' + (fl ? '<br>' + fl : '') + '</span></label>';
+      });
+      if (p.owner_answered) {
+        h += '<div class="s wa-sum">You already answered in the group' + (p.owner_said ? ' (“' + esc(p.owner_said) + '”)' : '') + '. Taking them only books the jobs.</div>';
+      } else if (!q.can_speak) {
+        h += '<div class="s wa-sum">The bot is not switched on to write in this group. Taking them books the jobs; the answer in the group is yours to type.</div>';
+      } else {
+        h += '<label class="f"><span>Your answer in the group</span><input type="text" class="wa-body" dir="auto" value="' + esc(q.body || '') + '"></label>';
+      }
+      h += '<button class="btn primary" data-act="wa-yes" data-id="' + id + '">Take these jobs</button>' +
+           '<button class="btn quiet" data-act="wa-no" data-id="' + id + '">Not taking them</button>';
+    } else if (sends) {
+      if (k === 'answer' && p.needs_owner) {
+        h += '<div class="s wa-sum" dir="auto">This one is yours to answer' + (p.why ? ' — ' + esc(p.why) : '') + '</div>';
+      }
+      if (q.channel === 'wa_group' && !q.can_speak) {
+        h += '<div class="s wa-sum">The bot is not switched on to write in ' + esc(q.group || 'that group') + ' yet.</div>';
+      }
+      var n = Math.min(18, Math.max(3, String(q.body || '').split('\n').length + 1));
+      h += '<textarea class="wa-body" dir="auto" rows="' + n + '">' + esc(q.body || '') + '</textarea>' +
+           '<button class="btn primary" data-act="wa-yes" data-id="' + id + '">' + (failed ? 'Try again' : 'Send') + '</button>' +
+           '<button class="btn quiet" data-act="wa-no" data-id="' + id + '">Don’t send</button>';
+    } else {
+      h += '<button class="btn quiet" data-act="wa-yes" data-id="' + id + '">Got it</button>';
+    }
+    return h + '</div>';
+  }
+
+  function waScreen(quiet) {
+    mark('wa');
+    titleEl.textContent = 'WhatsApp';
+    if (!quiet) loading('what is waiting');
+    Promise.all([API.waQueue('pending'), API.waStatus().catch(function () { return null; })]).then(function (r) {
+      if (VIEW.name !== 'wa') return;
+      WA.items = r[0] || [];
+      var html = waLink(r[1]);
+      html += '<div class="hd">Waiting for your OK' + (WA.items.length ? ' · ' + WA.items.length : '') + '</div>';
+      if (!WA.items.length) html += '<div class="empty">Nothing is waiting for you.</div>';
+      WA.items.forEach(function (q) { html += waCard(q); });
+      html += '<div class="actions">' +
+        '<button class="btn" data-act="wa-tix">Get tomorrow’s tickets ready</button>' +
+        (role() === 'owner' ? '<button class="btn quiet" data-act="wa-groups">Groups the bot reads and writes</button>' : '') +
+        '</div>';
+      show(html);
+      /* the whole of what would be sent is on the screen - never a box he has to scroll inside */
+      [].forEach.call(view.querySelectorAll('textarea.wa-body'), function (t) {
+        t.style.height = 'auto'; t.style.height = (t.scrollHeight + 6) + 'px';
+      });
+    }).catch(gate);
+  }
+
+  function waDecide(act, ok) {
+    var id = act.getAttribute('data-id');
+    var card = act.closest('.wa');
+    var bodyEl = card && card.querySelector('.wa-body');
+    var picks = card ? [].map.call(card.querySelectorAll('.wa-pick'), function (c) { return c; }) : [];
+    var pick = null;
+    if (ok && picks.length) {
+      pick = picks.filter(function (c) { return c.checked; }).map(function (c) { return c.value; });
+      if (!pick.length) { alert('Tick the jobs you are taking, or say you are not taking them.'); return; }
+    }
+    if (ok && bodyEl && bodyEl.tagName === 'TEXTAREA' && !bodyEl.value.trim()) { alert('There is nothing written to send.'); return; }
+    var was = act.textContent;
+    [].forEach.call(card.querySelectorAll('button'), function (b) { b.disabled = true; });
+    act.textContent = '…';
+    API.waDecide(id, ok, ok && bodyEl ? bodyEl.value : null, pick).then(function () { waScreen(true); })
+      .catch(function (e) {
+        [].forEach.call(card.querySelectorAll('button'), function (b) { b.disabled = false; });
+        act.textContent = was; alert(e.message);
+      });
+  }
+
+  function waGroupsScreen() {
+    mark('wagroups');
+    titleEl.textContent = 'The bot’s groups';
+    loading('the groups');
+    Promise.all([API.waGroups(), API.crew().catch(function () { return []; })]).then(function (r) {
+      var groups = r[0] || [], crew = (r[1] || []).filter(function (p) { return p.role !== 'office'; });
+      var html = '<div class="card"><div class="s">The bot reads a group only if you switch reading on, and writes in it only ' +
+        'if you switch writing on — and even then only what you approved. Every other chat is left alone.</div></div>';
+      if (!groups.length) html += '<div class="empty">No groups yet. They show up here once the bot’s number is added to them.</div>';
+      groups.forEach(function (g) {
+        html += '<div class="card wag" data-g="' + esc(g.id) + '"><div class="t">' + esc(g.name || 'A group with no name') + '</div>' +
+          '<label class="f"><span>What it is</span><select class="wag-kind">' + WA_GROUP_KIND.map(function (k) {
+            return '<option value="' + k[0] + '"' + (g.kind === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="f"><span>Company (for a dispatch group)</span><input type="text" class="wag-co" value="' + esc(g.company || '') + '" placeholder="GENESIS"></label>' +
+          '<label class="f"><span>Whose it is (for a technician’s group)</span><select class="wag-who"><option value="">—</option>' + crew.map(function (p) {
+            return '<option value="' + esc(p.id) + '"' + (g.person_id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="f"><span>How his tickets are written</span><select class="wag-style">' + WA_STYLE.map(function (k) {
+            return '<option value="' + k[0] + '"' + ((g.ticket_style || 'full') === k[0] ? ' selected' : '') + '>' + esc(k[1]) + '</option>'; }).join('') + '</select></label>' +
+          '<label class="wa-t"><input type="checkbox" class="wag-listen"' + (g.listen ? ' checked' : '') + '><span>The bot reads this group</span></label>' +
+          '<label class="wa-t"><input type="checkbox" class="wag-speak"' + (g.speak ? ' checked' : '') + '><span>The bot may write here, after I approve</span></label>' +
+          '<button class="btn" data-act="wa-g-save">Save</button></div>';
+      });
+      show(html);
+    }).catch(gate);
+  }
+
+  function waGroupSave(act) {
+    var c = act.closest('.wag');
+    var v = function (s) { return c.querySelector(s); };
+    act.disabled = true; act.textContent = '…';
+    API.waGroupPut(c.getAttribute('data-g'), {
+      kind: v('.wag-kind').value, company: v('.wag-co').value.trim(), person_id: v('.wag-who').value,
+      ticket_style: v('.wag-style').value,
+      listen: v('.wag-listen').checked, speak: v('.wag-speak').checked
+    }).then(function () { act.disabled = false; act.textContent = 'Saved'; setTimeout(function () { act.textContent = 'Save'; }, 1500); })
+      .catch(function (e) { act.disabled = false; act.textContent = 'Save'; alert(e.message); });
+  }
+
+  function waTickets(act) {
+    var day = addDays(today(), 1);
+    act.disabled = true; act.textContent = '…';
+    API.waTicketsFor(day).then(function (n) {
+      act.textContent = Number(n) ? 'Writing ' + n + (Number(n) === 1 ? ' ticket' : ' tickets') + '…' : 'Nobody has a job tomorrow yet';
+      setTimeout(function () { if (VIEW.name === 'wa') waScreen(true); }, 3500);
+    }).catch(function (e) { act.disabled = false; act.textContent = 'Get tomorrow’s tickets ready'; alert(e.message); });
   }
 
   /* ---------- plumbing ---------- */
@@ -3409,6 +3604,12 @@
     else if (a === 'go-chase') chaseScreen();
     else if (a === 'job-save') jobSave();
     else if (a === 'go-guide') guideScreen();
+    else if (a === 'go-wa') waScreen();
+    else if (a === 'wa-yes') waDecide(act, true);
+    else if (a === 'wa-no') waDecide(act, false);
+    else if (a === 'wa-groups') waGroupsScreen();
+    else if (a === 'wa-g-save') waGroupSave(act);
+    else if (a === 'wa-tix') waTickets(act);
     else if (a === 'go-settings') settingsScreen();
     else if (a === 'brand-save') brandSave();
     else if (a === 'go-crew') { state.asPerson = null; crewScreen(); }
@@ -3683,6 +3884,8 @@
       if (v.name === 'newwork') { newWork(); return true; }
       if (v.name === 'doc' && v.arg) { estOpen(v.arg); return true; }
       if (v.name === 'book') { bookForm(); return true; }
+      if (v.name === 'wa') { state.tab = 'more'; waScreen(); return true; }
+      if (v.name === 'wagroups') { state.tab = 'more'; waGroupsScreen(); return true; }
     } catch (e) {}
     return false;
   }
@@ -3775,6 +3978,8 @@
       if (p === PULSE.last) return;
       PULSE.last = p;
       if (typing()) return;          /* his hands are on it - leave it alone */
+      if (VIEW.name === 'wa') { waScreen(true); return; }
+      if (VIEW.name === 'wagroups') return;
       render();
     }).catch(function () { PULSE.busy = false; });
   }
@@ -3822,6 +4027,9 @@
         try { d = JSON.parse(m.data); } catch (e) { return; }
         if (!d || d.event !== 'broadcast') return;
         mark.pushes++;
+        /* a card for the WhatsApp screen does not move the day's stamp, so it is redrawn here */
+        var wk = d.payload && d.payload.payload && String(d.payload.payload.kind || '');
+        if (wk && wk.indexOf('wa.') === 0 && VIEW.name === 'wa' && !typing() && !document.hidden) { waScreen(true); return; }
         livePoll();
       };
 
