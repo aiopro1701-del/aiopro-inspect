@@ -402,8 +402,139 @@
     });
   }
 
+  /* ---------- the price list, inside the payment ----------
+     Every item the company has ever priced sits under the Work box and
+     narrows as he types. One tap fills the line. What is not there yet he
+     writes once - with the AI tidying it if he likes - and it joins the list
+     for everybody the moment the customer pays. */
+  var IVBUSY = [];
+  function ivBusy(it) { return IVBUSY.indexOf(it) >= 0; }
+
+  function catFind(name) {
+    var n = String(name || '').trim().toLowerCase();
+    if (!n || !CAT.rows) return null;
+    for (var i = 0; i < CAT.rows.length; i++) {
+      if (String(CAT.rows[i].name || '').trim().toLowerCase() === n) return CAT.rows[i];
+    }
+    return null;
+  }
+
+  function invIsNew(it) {
+    return !!(it && String(it.what || '').trim() && !it.cat && CAT.rows && !catFind(it.what));
+  }
+
+  function catNeed() {
+    if (CAT.rows || CAT.loading) return;
+    CAT.loading = true; CAT.err = false;
+    API.catalog().then(function (rows) {
+      CAT.loading = false; CAT.rows = rows || [];
+      if (INV && INV.sugFor != null) invSug(INV.sugFor);
+    }).catch(function () {
+      CAT.loading = false; CAT.err = true;
+      if (INV && INV.sugFor != null) invSug(INV.sugFor);
+    });
+  }
+
+  function invSug(i) {
+    [].forEach.call(document.querySelectorAll('.iv_sug'), function (b) {
+      if (b.id !== 'iv_sug_' + i || !INV || INV.sugFor !== i) b.innerHTML = '';
+    });
+    var box = document.getElementById('iv_sug_' + i);
+    if (!box || !INV || INV.sugFor !== i) return;
+    if (!CAT.rows) {
+      box.innerHTML = '<div class="ainote' + (CAT.err ? ' bad' : '') + '">' +
+        (CAT.err ? 'The price list did not load. Check the signal and tap the box again.'
+                 : 'Loading the price list\u2026') + '</div>';
+      catNeed();
+      return;
+    }
+    var inp = document.querySelector('.iv_what[data-i="' + i + '"]');
+    var q = String(inp ? inp.value : '').trim().toLowerCase();
+    var words = q.split(/\s+/).filter(Boolean);
+    var list = CAT.rows.filter(function (r) {
+      var hay = (String(r.name || '') + ' ' + String(r.descr || '')).toLowerCase();
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    if (q) {
+      /* a match in the name beats a match in the small print */
+      var inName = list.filter(function (r) { return String(r.name || '').toLowerCase().indexOf(q) >= 0; });
+      list = inName.concat(list.filter(function (r) { return inName.indexOf(r) < 0; }));
+    }
+    INV.sugList = list;
+    var h = '';
+    if (list.length) {
+      h += '<div style="max-height:270px;overflow-y:auto;-webkit-overflow-scrolling:touch;' +
+        'border:1px solid var(--line);border-radius:12px;margin:8px 0 2px;background:var(--card)">';
+      list.forEach(function (r, n) {
+        h += '<button type="button" data-act="iv-sug" data-i="' + i + '" data-n="' + n + '" ' +
+          'style="display:flex;width:100%;gap:12px;justify-content:space-between;align-items:center;' +
+          'text-align:left;padding:12px;border:0;border-bottom:1px solid var(--line);' +
+          'background:transparent;color:var(--ink);font:inherit;font-size:15px">' +
+          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+            esc(r.name) + '</span>' +
+          '<b style="white-space:nowrap">' + estMoney(r.price) + '</b></button>';
+      });
+      h += '</div>';
+    } else {
+      h += '<div class="ainote">Nothing on the price list like that yet.</div>';
+    }
+    if (q && !catFind(q)) {
+      h += '<div class="btns2" style="margin-top:8px">' +
+        '<button class="btn" data-act="iv-ai" data-i="' + i + '">Write it nicely with AI</button>' +
+        '<button class="btn quiet" data-act="iv-keep" data-i="' + i + '">Add it as I wrote it</button>' +
+        '</div>' +
+        '<div class="ainote">A new item joins the price list when he pays.</div>';
+    } else {
+      h += '<button class="lnk" data-act="iv-keep" data-i="' + i + '">Hide the list</button>';
+    }
+    box.innerHTML = h;
+  }
+
+  function invAi(i) {
+    invRead();
+    var it = INV.items[i];
+    if (!it || ivBusy(it)) return;
+    INV.sugFor = null;
+    var raw = [it.what, it.desc].filter(function (x) { return String(x || '').trim(); }).join('. ').trim();
+    if (raw.length < 4) { it.aiErr = 'Write a few words about the work first.'; invScreen(); return; }
+    IVBUSY.push(it); it.aiErr = '';
+    invScreen();
+    var known = (CAT.rows || []).slice(0, 25).map(function (r) { return r.name; }).join('; ');
+    var done = function () {
+      var k = IVBUSY.indexOf(it); if (k >= 0) IVBUSY.splice(k, 1);
+      /* only redraw if he is still looking at this payment */
+      if (INV && INV.items.indexOf(it) >= 0 && document.getElementById('iv_name')) invScreen();
+    };
+    API.ai('item', raw, { known: known }).then(function (r) {
+      if (!r || !r.name) throw new Error('nothing came back');
+      if (document.getElementById('iv_name')) invRead();   /* whatever he typed meanwhile */
+      it.raw = { what: it.what || '', desc: it.desc || '' };
+      it.what = r.name; it.desc = r.desc || it.desc || ''; it.cat = false;
+      done();
+    }).catch(function (e) {
+      it.aiErr = aiWhy(e);
+      done();
+    });
+  }
+
+  /* Anything he wrote by hand joins the price list. A line that is already
+     on the list is only counted as used: a price he bent for one customer
+     must not become the list price. */
+  function invLearn() {
+    (INV.items || []).forEach(function (it) {
+      var n = String(it.what || '').trim();
+      if (!n || it.cat) return;
+      it.cat = true;
+      var known = catFind(n);
+      API.catalogPut(n, known ? '' : (it.desc || ''), known ? 0 : (Number(it.price) || 0))
+        .then(function () { if (!known) CAT.rows = null; })
+        .catch(function () { it.cat = false; });
+    });
+  }
+
   function invScreen(fresh) {
     if (fresh || !INV) INV = invBlank();
+    catNeed();
     mark('inv');
     titleEl.textContent = 'Payment';
     var h = '<div class="card">' +
@@ -419,19 +550,28 @@
     INV.items.forEach(function (it, i) {
       h += '<div class="card opt-edit"><div class="btns2">' +
         '<label class="f" style="margin:0;flex:2"><span>Work</span>' +
-          '<input class="iv_what" data-i="' + i + '" type="text" value="' + esc(it.what || '') + '"></label>' +
+          '<input class="iv_what" data-i="' + i + '" type="text" autocomplete="off" ' +
+            'placeholder="Type it, or pick from the list" value="' + esc(it.what || '') + '"></label>' +
         '<label class="f" style="margin:0"><span>Price</span>' +
           '<input class="iv_price" data-i="' + i + '" type="number" inputmode="decimal" step="0.01" value="' + esc(it.price === 0 || it.price ? it.price : '') + '"></label>' +
         '</div>' +
+        '<div class="iv_sug" id="iv_sug_' + i + '"></div>' +
         '<textarea class="iv_desc" data-i="' + i + '" rows="2" ' +
           'placeholder="What it covers \u2014 one line each, they print as bullets.">' +
           esc(it.desc || '') + '</textarea>' +
+        '<div style="display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 2px">' +
+          '<button class="lnk" data-act="iv-ai" data-i="' + i + '"' + (ivBusy(it) ? ' disabled' : '') + '>' +
+            (ivBusy(it) ? 'Writing\u2026' : 'Write it nicely with AI') + '</button>' +
+          (it.raw ? '<button class="lnk" data-act="iv-ai-undo" data-i="' + i + '">Put my words back</button>' : '') +
+        '</div>' +
+        (it.aiErr ? '<div class="ainote bad">' + esc(it.aiErr) + '</div>' : '') +
+        (invIsNew(it) ? '<div class="ainote">New item. It joins the price list when he pays, so nobody writes it twice.</div>' : '') +
         (INV.items.length > 1 ? '<button class="lnk danger" data-act="iv-del" data-i="' + i + '">Remove</button>' : '') +
         '</div>';
     });
     h += '<div class="btns2">' +
-      '<button class="btn" data-act="iv-pick">Pick from your price list</button>' +
-      '<button class="btn quiet" data-act="iv-add">Write a line</button>' +
+      '<button class="btn" data-act="iv-pick">The whole price list</button>' +
+      '<button class="btn quiet" data-act="iv-add">Add another line</button>' +
       '</div>';
     var work = invWork(), fee = FEE.on ? feeOn(work) : 0;
     h += '<label class="check feeline">' +
@@ -597,11 +737,13 @@
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
       body: JSON.stringify({
-        action: 'send', key: API.key(), id: share, kind: 'receipt',
+        action: 'send', v2: true, key: API.key(), id: share, kind: 'receipt',
         base: location.origin + location.pathname.replace(/[^/]*$/, ''),
         to: to,
         subject: 'Your receipt from AIO Pro Chimney',
-        message: '', html: rcptEmailHtml(link), noPdf: true
+        message: 'Hello ' + firstName(INV.name) + ',\n\nThank you. Your payment of ' + money(INV.paid) +
+          ' has been received. Your receipt:\n' + link + '\n\nRefael Maman\nAIO Pro Chimney',
+        html: rcptEmailHtml(link), noPdf: true
       })
     }).then(function (r) { return r.json(); }).then(function (j) {
       INV.rcptSent = !!(j && j.ok);
@@ -628,6 +770,7 @@
     if (!INV.name) { alert('Whose payment is it?'); return; }
     var what = INV.items.filter(function (i) { return i.what; })
       .map(function (i) { return i.what; }).join(', ') || 'Chimney work';
+    invLearn();
     var btn = document.querySelector('[data-act="iv-charge"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Asking Square…'; }
     API.squareLink(t, what, INV.job, {
@@ -1403,7 +1546,7 @@
     var n = String(CAT.q || '').trim().toLowerCase();
     var list = !rows ? null : rows.filter(function (r) {
       return !n || (r.name + ' ' + (r.descr || '')).toLowerCase().indexOf(n) >= 0;
-    }).slice(0, 60);
+    });
 
     var h = '<div class="sheet" id="picksheet"><div class="sheet-in">' +
       '<div class="sheet-top"><b>Add an item</b>' +
@@ -1446,7 +1589,7 @@
     if (CAT.mode === 'inv') {
       invRead();
       INV.items = (INV.items || []).filter(function (x) { return x.what || Number(x.price); });
-      INV.items.push({ what: it.name, desc: it.desc || '', price: it.price || '' });
+      INV.items.push({ what: it.name, desc: it.desc || '', price: it.price || '', cat: true });
       if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
       pickClose();
       invScreen();
@@ -1547,7 +1690,8 @@
         '</div>';
     }
     h += '</div>';
-    if (o) h += '<button class="btn primary" data-act="ai-item-add">Add it to the estimate</button>';
+    if (o) h += '<button class="btn primary" data-act="ai-item-add">' +
+      (CAT.mode === 'inv' ? 'Add it to the payment' : 'Add it to the estimate') + '</button>';
     h += '</div></div>';
     var wrap = document.createElement('div');
     wrap.innerHTML = h;
@@ -1633,6 +1777,7 @@
 
   function reportView(d) {
     state.sendingDoc = { id: d.id, share_id: d.share_id, number: d.number, kind: 'inspection',
+                         title: (d.payload || {}).title || (d.payload || {}).modeName || '',
                          customer: (d.payload || {}).customer || {} };
     var pl = d.payload || {}, c = pl.customer || {};
     var old = !pl.items && Array.isArray(pl.components);
@@ -1840,10 +1985,11 @@
       if (btn) { btn.disabled = false; btn.textContent = 'Send the email'; }
     }
     if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to)) return fail('Put one valid email address in.');
+    if (d.kind === 'inspection') return repSendEmail(d, to, btn, note, fail);
     if (btn) { btn.disabled = true; btn.textContent = 'Building the PDF…'; }
     if (note) note.innerHTML = '';
 
-    var pl = d.payload || {};
+    var pl = d.payload || d;
     pdfReady().then(function () {
       if (btn) btn.textContent = 'Building the PDF…';
       return API.docPhotos(d.id).catch(function () { return []; });
@@ -1867,13 +2013,16 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action: 'send',
+          v2: true,
           key: API.key(),
           id: d.share_id,
           kind: 'estimate',
           base: location.origin + location.pathname.replace(/[^/]*$/, ''),
           to: to,
           subject: estSubject(d),
-          message: '',
+          message: 'Hello ' + firstName(((d.payload || {}).customer || d.customer || {}).name) +
+            ',\n\nYour estimate from AIO Pro Chimney is attached. You can also read it and sign it here:\n' +
+            url + '\n\nAny question at all, call or text (314) 379-2871.\n\nRefael Maman\nAIO Pro Chimney',
           html: estEmailHtml(d, url),
           pdf: r.b64,
           pdfName: r.out.fn
@@ -1883,6 +2032,73 @@
       if (!j || !j.ok) throw new Error((j && j.error) || 'the mailer did not answer');
       if (btn) { btn.disabled = true; btn.textContent = 'Sent ✓'; }
       if (note) note.innerHTML = '<span class="ainote">Sent to ' + esc(to) + ', with the PDF attached.</span>';
+      if (d.id) API.docSent(d.id).catch(function () {});
+      WORK.rows = null;
+    }).catch(function (e2) {
+      fail('Not sent: ' + ((e2 && e2.message) || e2));
+    });
+  }
+
+  /* An inspection report goes as a short letter with one button. The report
+     is the page behind the button, photographs and all, so nothing is
+     attached and nothing has to be built on the phone. */
+  function repEmailHtml(d, url) {
+    var c = d.customer || {};
+    var RUST = '#b3541e';
+    var h = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;' +
+      'line-height:1.5;color:#1c1917;max-width:580px">';
+    h += '<p style="margin:0 0 10px">Hello ' + esc(firstName(c.name)) + ',</p>';
+    h += '<p style="margin:0 0 10px">Thank you for having us out to ' +
+      esc(c.address || c.addr || 'your home') +
+      '. Your chimney inspection report is ready.</p>';
+    h += '<p style="margin:0 0 10px">It shows each part of the system we checked, what we ' +
+      'found, and the photographs. Tap the button to open it on your phone or computer.</p>';
+    h += '<div style="margin:22px 0 6px"><a href="' + esc(url) + '" style="display:inline-block;' +
+      'padding:13px 22px;border-radius:8px;font-weight:bold;text-decoration:none;' +
+      'font-family:Arial,sans-serif;font-size:15px;background:' + RUST + ';color:#ffffff;' +
+      'border:2px solid ' + RUST + '">View your report</a></div>';
+    h += '<p style="margin:14px 0 10px">If you have any question about it, or would like any ' +
+      'of the work priced or scheduled, just reply to this email or call or text ' +
+      '(314) 379-2871.</p>';
+    h += '<p style="margin:22px 0 0;color:#57534e;font-size:13px;line-height:1.5">Respectfully,<br>' +
+      '<b style="color:#1c1917;font-size:15px">Refael Maman</b><br>' +
+      'Owner · AIOPRO LLC (AIO Pro Chimney)<br>' +
+      '(314) 379-2871 · Aiopro1701@gmail.com · aioprochimney.com<br>' +
+      '1505 North and South Rd, St. Louis, MO 63130<br>' +
+      'Insured · CSIA Member · NCSG Member · BBB Accredited</p>';
+    return h + '</div>';
+  }
+
+  function repSendEmail(d, to, btn, note, fail) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Sending…'; }
+    if (note) note.innerHTML = '';
+    var url = estLink(d), c = d.customer || {};
+    var street = String(c.address || c.addr || '').split(',')[0];
+    fetch(MAILER, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'send',
+        v2: true,
+        key: API.key(),
+        id: d.share_id,
+        kind: 'report',
+        base: location.origin + location.pathname.replace(/[^/]*$/, ''),
+        to: to,
+        subject: 'Your Chimney Inspection Report' + (street ? ' — ' + street : ''),
+        message: 'Hello ' + firstName(c.name) + ',\n\nYour chimney inspection report is ready. ' +
+          'It shows each part of the system we checked, what we found, and the photographs:\n' +
+          url + '\n\nAny question about it, reply to this email or call or text (314) 379-2871.' +
+          '\n\nRefael Maman\nAIO Pro Chimney',
+        html: repEmailHtml(d, url),
+        noPdf: true
+      })
+    }).then(function (res) { return res.json(); }).then(function (j) {
+      if (!j || !j.ok) throw new Error((j && j.error) || 'the mailer did not answer');
+      if (btn) { btn.disabled = true; btn.textContent = 'Sent ✓'; }
+      if (note) note.innerHTML = '<span class="ainote">Sent to ' + esc(to) + '.</span>';
+      if (d.id) API.docSent(d.id).catch(function () {});
+      WORK.rows = null;
     }).catch(function (e2) {
       fail('Not sent: ' + ((e2 && e2.message) || e2));
     });
@@ -1897,23 +2113,32 @@
       (isReport
         ? 'here is the report from today\u2019s chimney inspection, with the photos: '
         : 'here is your estimate from AIO Pro Chimney. You can read it and sign it on your phone: ') + url;
+    var where = c.address || c.addr || '';
+    /* Two ways to hand it over, both right here: a text from his phone, or an
+       email from the company Gmail. Whichever number or address is missing
+       he types in on the spot. */
     show('<div class="card">' +
-        '<div class="t">' + esc(d.number || 'Estimate') + ' · ' + estMoney(estTotalOf(d)) + '</div>' +
-        '<div class="s">' + esc(c.name || '') + (c.address ? ' · ' + esc(c.address) : '') + '</div>' +
-        '<div style="height:14px"></div>' +
-        '<label class="f"><span>What he gets</span><textarea id="e_msg" rows="4">' + esc(msg) + '</textarea></label>' +
+        '<div class="t">' + (isReport
+          ? esc(d.number || 'Inspection') + (d.title ? ' · ' + esc(d.title) : '')
+          : esc(d.number || 'Estimate') + ' · ' + estMoney(estTotalOf(d))) + '</div>' +
+        '<div class="s">' + esc(c.name || '') + (where ? ' · ' + esc(where) : '') + '</div>' +
       '</div>' +
-      (isReport ? '' :
-        '<div class="card"><label class="f"><span>Email it to</span>' +
+      '<div class="card">' +
+        '<label class="f"><span>What he gets</span><textarea id="e_msg" rows="4">' + esc(msg) + '</textarea></label>' +
+        '<label class="f"><span>His mobile number</span>' +
+          '<input id="sd_phone" type="tel" inputmode="tel" autocomplete="off" value="' + esc(c.phone || '') + '"></label>' +
+        '<button class="btn primary" data-act="est-text">Text it to him</button>' +
+        '<div class="ainote" id="sd_textmsg">Opens your messages with this text ready. You press send.</div>' +
+      '</div>' +
+      '<div class="card"><label class="f"><span>Email it to</span>' +
           '<input id="e_to" type="email" inputmode="email" autocapitalize="off" ' +
             'autocorrect="off" value="' + esc(c.email || '') + '"></label>' +
           '<button class="btn primary" data-act="est-email">Send the email</button>' +
-          '<div class="ainote" id="e_mailmsg">The PDF is built here and goes out from your ' +
-            'own Gmail, in your format. Nothing opens on your phone.</div>' +
-        '</div>') +
+          '<div class="ainote" id="e_mailmsg">' + (isReport
+            ? 'Goes out from the company Gmail with a button that opens the report and its photos. Nothing opens on your phone.'
+            : 'The PDF is built here and goes out from your own Gmail, in your format. Nothing opens on your phone.') + '</div>' +
+        '</div>' +
       '<div class="actions">' +
-        (c.phone ? '<a class="btn primary" data-act="est-mark" href="sms:' + esc(tel(c.phone)) + '?&body=' + encodeURIComponent(msg) + '">Text it to him</a>' : '') +
-        '<button class="btn" data-act="est-copy">Copy the link</button>' +
         '<button class="btn" data-act="est-copy">Copy the link</button>' +
         '<a class="btn quiet" href="' + esc(url) + '" target="_blank" rel="noopener">See what he sees</a>' +
         '<button class="btn ghost" data-act="est-list">Done</button>' +
@@ -3469,6 +3694,18 @@
     else moreScreen();
   }
 
+  document.addEventListener('focusin', function (ev) {
+    var el = ev.target;
+    if (!INV || !el || !el.closest) return;
+    if (/\biv_what\b/.test(el.className || '')) {
+      INV.sugFor = Number(el.getAttribute('data-i'));
+      invSug(INV.sugFor);
+    } else if (INV.sugFor != null && !el.closest('.iv_sug')) {
+      INV.sugFor = null;
+      invSug(-1);
+    }
+  });
+
   document.addEventListener('input', function (ev) {
     if (ev.target && ev.target.id === 'ph_q') { PH.q = ev.target.value; contactsList(); return; }
     if (ev.target && ev.target.id === 'ph_to') { PH.cq = ev.target.value; composeList(); return; }
@@ -3479,6 +3716,12 @@
     }
     if (ev.target && /iv_price|iv_what|iv_desc/.test(ev.target.className)) {
       invRead();
+      if (/\biv_what\b/.test(ev.target.className)) {
+        var sgi = Number(ev.target.getAttribute('data-i'));
+        if (INV.items[sgi]) INV.items[sgi].cat = false;   /* he is writing his own now */
+        INV.sugFor = sgi;
+        invSug(sgi);
+      }
       var tt = document.getElementById('iv_total');
       if (tt) tt.textContent = money(invTotal());
       keepSave();
@@ -3592,7 +3835,7 @@
     else if (a === 'back') render();
     else if (a === 'alljobs') jobsScreen();
     else if (a === 'day-flip') { state.tomorrow = !state.tomorrow; todayScreen(); }
-    else if (a === 'inspect') { titleEl.textContent = 'Inspection'; Inspect.picker(); }
+    else if (a === 'inspect') { window.INSPECT_META = {}; titleEl.textContent = 'Inspection'; Inspect.picker(); }
     else if (a === 'handled') {
       var id = act.getAttribute('data-id');
       act.disabled = true; act.textContent = '\u2026';
@@ -3635,6 +3878,7 @@
       var t = invTotal();
       if (!(t > 0)) { alert('Put a price on it first.'); return; }
       if (!INV.name) { alert('Whose payment is it?'); return; }
+      invLearn();
       INV.paid = t;
       INV.method = INV.method || 'Cash';
       invScreen();
@@ -3749,6 +3993,31 @@
     }
     else if (a === 'it-pick') { pickSheet(Number(act.getAttribute('data-o')) || 0, 'est'); }
     else if (a === 'iv-pick') { pickSheet(0, 'inv'); }
+    else if (a === 'iv-sug') {
+      invRead();
+      var sgn = Number(act.getAttribute('data-i'));
+      var sgr = (INV.sugList || [])[Number(act.getAttribute('data-n'))];
+      if (sgr && INV.items[sgn]) {
+        INV.items[sgn] = { what: sgr.name, desc: sgr.descr || '', price: sgr.price, cat: true };
+        API.catalogPut(sgr.name, '', 0).catch(function () {});   /* counts the use, changes nothing */
+      }
+      INV.sugFor = null;
+      invScreen();
+    }
+    else if (a === 'iv-keep') {
+      invRead();
+      INV.sugFor = null;
+      invScreen();
+      var kpe = document.querySelector('.iv_price[data-i="' + Number(act.getAttribute('data-i')) + '"]');
+      if (kpe && !kpe.value) kpe.focus();
+    }
+    else if (a === 'iv-ai') { invAi(Number(act.getAttribute('data-i'))); }
+    else if (a === 'iv-ai-undo') {
+      invRead();
+      var uit = INV.items[Number(act.getAttribute('data-i'))];
+      if (uit && uit.raw) { uit.what = uit.raw.what; uit.desc = uit.raw.desc; uit.raw = null; }
+      invScreen();
+    }
     else if (a === 'pick-close') { pickClose(); }
     else if (a === 'pick-ai') { aiItemSheet(); }
     else if (a === 'ai-item-close') {
@@ -3804,6 +4073,23 @@
       var done = function () { act.textContent = 'Copied'; setTimeout(function () { act.textContent = 'Copy the link'; }, 1600); };
       if (navigator.clipboard) navigator.clipboard.writeText(link).then(done, function () { prompt('Copy this:', link); });
       else prompt('Copy this:', link);
+    }
+    else if (a === 'est-text') {
+      /* The text is built now, from what is in the boxes now - so a number he
+         just typed and a message he just changed are what go out. */
+      var sdt = state.sendingDoc || estDraft;
+      var sph = tel((document.getElementById('sd_phone') || {}).value || '');
+      var stm = document.getElementById('sd_textmsg');
+      if (sph.replace(/[^0-9]/g, '').length < 10) {
+        if (stm) stm.innerHTML = '<span class="ainote bad">Put his mobile number in first.</span>';
+        var spe = document.getElementById('sd_phone'); if (spe) spe.focus();
+        return;
+      }
+      var sbody = (document.getElementById('e_msg') || {}).value || '';
+      if (sdt && sdt.id) API.docSent(sdt.id).catch(function () {});
+      WORK.rows = null;
+      if (stm) stm.textContent = 'Your messages are opening with the text ready. Press send there.';
+      location.href = 'sms:' + sph + '?&body=' + encodeURIComponent(sbody);
     }
     else if (a === 'est-mark') {
       /* He is handing it over now, so the estimate stops being a draft. */
