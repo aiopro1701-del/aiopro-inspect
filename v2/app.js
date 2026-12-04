@@ -1893,11 +1893,11 @@
     function from(d, loose) {
       if (!d) return;
       var pl = d.payload || {}, c = pl.customer || {};
-      mine.scope = { title: String(pl.title || '').trim(), lines: ivrLinesOf(d), number: d.number || '', est: ivrEstRef(d) };
+      mine.scope = { title: String(pl.title || '').trim(), lines: ivrLinesOf(d), number: String(d.number || pl.no || ''), est: ivrEstRef(d) };
       if (loose === true) mine.scope.loose = true;
       if (!mine.email && c.email) mine.email = String(c.email).trim();
       if (!mine.phone && c.phone) mine.phone = String(c.phone).trim();
-      if (!mine.number && d.number && mine.kind === 'est') mine.number = d.number;
+      if (!mine.number && mine.scope.number && mine.kind === 'est') mine.number = mine.scope.number;
     }
     var p = null;
     if (mine.doc) p = API.doc(mine.doc).then(from);
@@ -2039,7 +2039,8 @@
   function ivrEstRef(d) {
     if (!d || !d.id || !d.share_id || (d.kind && d.kind !== 'estimate')) return null;
     EST_DOCS[d.id] = d;
-    return { id: d.id, share: d.share_id, number: d.number || '',
+    /* an estimate brought over from the old app keeps its number inside it, not on it */
+    return { id: d.id, share: d.share_id, number: String(d.number || (d.payload && d.payload.no) || ''),
              signer: d.signed_at ? String(d.signer_name || '').trim() : '', signedOn: ivrSignedOn(d) };
   }
   /* Which estimate this money is paid on, if any: the one the payment was
@@ -2131,7 +2132,7 @@
           return { name: o.name || o.title || '', summary: o.summary || '', disc: o.disc,
                    items: [{ name: o.title || o.name || 'The work', desc: o.detail || '', qty: 1, price: o.price, opt: false }] };
         });
-        var e = { no: d.number || ref.number || '', title: pl.title || '', customer: pl.customer || {},
+        var e = { no: String(d.number || pl.no || ref.number || ''), title: pl.title || '', customer: pl.customer || {},
                   found: pl.found || '', notes: pl.notes || '', tax: pl.tax || '', options: opts,
                   preparedBy: pl.preparedBy || '', visitDate: pl.visitDate || pl.date || '' };
         if (!d.signed_at) { ok({ e: e, photos: shots || [], signed: null }); return; }
