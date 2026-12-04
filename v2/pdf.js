@@ -105,6 +105,13 @@
     return cellW * Math.min(maxR || 1.34, Math.max(minR || 0.56, r || 0.75));
   }
 
+  /* the standard fonts of a PDF know Latin only: anything else is dropped
+     rather than printed as noise */
+  function latin(s) {
+    return String(s == null ? '' : s).replace(/\u2212/g, '-').replace(/[\u2018\u2019]/g, "'")
+      .replace(/[\u201c\u201d]/g, '"').replace(/[^\x09\x0a\x20-\x7e\xa0-\xff\u2013—\u2022\u2026]/g, '');
+  }
+
   function fmtDate(v) {
     var s = String(v || '');
     if (!s) return '';
@@ -116,18 +123,35 @@
   /* e: { no, title, customer:{name,address,phone,email}, found, notes, tax,
           options:[{name,summary,items,disc}], preparedBy, visitDate }
      photos: [{ src, cap }] */
-  function buildEstimatePdf(e, photos) {
+  function buildEstimatePdf(e, photos, ride) {
     if (!global.jspdf || !global.jspdf.jsPDF) throw new Error('the PDF engine did not load');
     e = e || {};
+    /* ride is for the copy that goes behind an invoice:
+       ride.doc     an open PDF - the estimate starts on a new page of it
+       ride.signed  { name, on, signature, choices } - drawn as the copy that was signed
+       ride.paidOn  not signed, but paid on that day - it says so where the lines to sign were */
+    ride = ride || {};
+    var sg = ride.signed || null, copy = !!(sg || ride.paidOn), GOOD = [43, 106, 69];
+    var sgName = sg ? latin(sg.name || '').trim() : '';
     var used = (e.options || []).filter(function (o) {
       return (o.items || []).some(real);
     });
     if (!used.length) throw new Error('there is nothing priced on this estimate yet');
 
-    var doc = new global.jspdf.jsPDF({ unit: 'pt', format: 'letter' });
+    var doc = ride.doc || new global.jspdf.jsPDF({ unit: 'pt', format: 'letter' });
+    if (ride.doc) doc.addPage();
+    var page0 = doc.getNumberOfPages();
     var W = CONTENT, y = M;
     var company = BRAND.company, phone = BRAND.phone, email = BRAND.email, addr = BRAND.address;
     var multi = used.length > 1;
+    /* what was chosen when it was signed; one option is the only choice there is */
+    var chosen = sg ? (sg.choices || []).map(Number) : [];
+    if (copy && !chosen.length && (e.options || []).length === 1) chosen = [0];
+    function tick(x0, y0, s, w) {             /* a tick, drawn - the font has none */
+      draw(GOOD, w || 1.6);
+      doc.line(x0, y0 + s * 0.5, x0 + s * 0.35, y0 + s * 0.85);
+      doc.line(x0 + s * 0.35, y0 + s * 0.85, x0 + s, y0 + s * 0.1);
+    }
 
     function fill(c) { doc.setFillColor(c[0], c[1], c[2]); }
     function ink(c) { doc.setTextColor(c[0], c[1], c[2]); }
@@ -194,6 +218,16 @@
       centered(ln, y, 16, INK, true, 1.6); y += 20;
     });
     y += 4;
+    if (sg) {
+      /* where it stands, the way the invoice in front of it says where it stands */
+      var sst = 'SIGNED AND ACCEPTED' + (sg.on ? '  ·  ' + fmtDate(sg.on).toUpperCase() : '');
+      draw(GOOD, 1.3); doc.roundedRect(M, y, W, 24, 5, 5, 'S');
+      doc.setFont('helvetica', 'bold').setFontSize(10.5);
+      var ssx = (PW - (doc.getTextWidth(sst) + 1.6 * Math.max(0, sst.length - 1))) / 2 + 8;
+      tick(ssx - 18, y + 7.5, 10);
+      ink(GOOD); doc.text(sst, ssx, y + 16, { charSpace: 1.6 });
+      y += 24 + 12;
+    }
 
     /* Info grid */
     var cu = e.customer || {};
@@ -201,7 +235,8 @@
       ['CLIENT', cu.name || '', 'ESTIMATE NO.', String(e.no || '')],
       ['PHONE', cu.phone || '', 'DATE OF VISIT', fmtDate(e.visitDate || e.date)],
       ['EMAIL', cu.email || '', 'PREPARED BY', e.preparedBy || BRAND.preparedBy],
-      ['PROPERTY', cu.address || cu.addr || '', 'PRICES VALID', '30 days from this date']
+      sg ? ['PROPERTY', cu.address || cu.addr || '', sgName ? 'SIGNED BY' : 'SIGNED ON', sgName || fmtDate(sg.on)]
+         : ['PROPERTY', cu.address || cu.addr || '', 'PRICES VALID', '30 days from this date']
     ];
     var cw = [78, 186, 92, W - 78 - 186 - 92];
     grid.forEach(function (row) {
@@ -257,10 +292,13 @@
       y += bh + 4;
     } else {
       y += 18;
-      para((used.length === 2
-        ? 'Two ways to do the work. Choose one — you do not need both.'
-        : 'Three ways to do the work. Choose one — you only need one.') +
-        ' The full scope of each is set out below, and you tick your choice on the last page.',
+      para(copy
+        ? 'More than one way to do the work was offered. The full scope of each is set out below' +
+          (chosen.length ? ', and the one chosen is ticked on the last page.' : '.')
+        : (used.length === 2
+          ? 'Two ways to do the work. Choose one — you do not need both.'
+          : 'Three ways to do the work. Choose one — you only need one.') +
+          ' The full scope of each is set out below, and you tick your choice on the last page.',
         9.5, MUTED);
     }
 
@@ -417,10 +455,17 @@
       'responsible for pre-existing conditions or for damage from continued use of a ' +
       'system reported as unsafe.', 8.6, MUTED);
 
-    /* To go ahead */
-    sec('To go ahead', 120);
-    para('Sign and send this page back, or call or text ' + phone +
-      ' and we will book it in.' + (multi ? ' Tick the option you choose.' : ''), 10, INK);
+    /* To go ahead - or, on the copy behind an invoice, how it was accepted */
+    sec(sg ? 'Accepted and signed' : (ride.paidOn ? 'Payment received' : 'To go ahead'), 120);
+    para(sg
+      ? 'Accepted and signed online' + (sgName ? ' by ' + sgName : '') +
+        (sg.on ? ' on ' + fmtDate(sg.on) : '') + '.' +
+        (multi && chosen.length ? ' The option chosen is ticked below.' : '')
+      : (ride.paidOn
+        ? 'Payment toward this estimate was received on ' + fmtDate(ride.paidOn) +
+          ' — the invoice and receipt are at the front of this file.'
+        : 'Sign and send this page back, or call or text ' + phone +
+          ' and we will book it in.' + (multi ? ' Tick the option you choose.' : '')), 10, INK);
     y += 8;
     used.forEach(function (o, i) {
       var t = totals(o, e.tax);
@@ -429,6 +474,7 @@
       doc.rect(M + 36, y, W - 36 - prw, 28, 'S');
       doc.rect(M + W - prw, y, prw, 28, 'S');
       draw(INK, 0.8); doc.rect(M + 12, y + 8, 12, 12, 'S');
+      if (copy && chosen.indexOf((e.options || []).indexOf(o)) >= 0) tick(M + 13.5, y + 9, 9.5, 1.8);
       doc.setFont('helvetica', 'normal').setFontSize(10); ink(INK);
       doc.text(doc.splitTextToSize(optLabel(o, i), W - 36 - prw - 16)[0], M + 44, y + 18);
       doc.setFont('helvetica', 'bold');
@@ -445,7 +491,8 @@
     if (addOns.length) {
       ens(24); y += 6;
       doc.setFont('helvetica', 'normal').setFontSize(9); ink(MUTED);
-      doc.text('Optional add-ons — tick any you want:', M, y + 8); y += 14;
+      doc.text(copy ? 'Optional add-ons offered — not in the total above unless agreed with us:'
+                    : 'Optional add-ons — tick any you want:', M, y + 8); y += 14;
       addOns.forEach(function (it) {
         ens(24); draw(INK, 0.8); doc.rect(M + 12, y + 5, 11, 11, 'S');
         doc.setFont('helvetica', 'normal').setFontSize(10); ink(INK);
@@ -455,17 +502,51 @@
         y += 22;
       });
     }
-    ens(150); y += 50;
-    draw(MUTED, 0.6); doc.line(M + 8, y, M + 300, y); doc.line(M + 320, y, PW - M - 8, y);
-    doc.setFont('helvetica', 'normal').setFontSize(8.5); ink(MUTED);
-    doc.text('Signature', M + 8, y + 12); doc.text('Date', M + 320, y + 12);
-    y += 36; draw(RUST, 1); doc.line(M, y, PW - M, y); y += 18;
+    if (sg) {
+      /* the signature as it was drawn, the name it was signed under, and the day */
+      ens(170); y += 70;
+      var drew = false;
+      if (/^data:image\/png;base64,/.test(sg.signature || '')) {
+        try {
+          var ip = doc.getImageProperties(sg.signature), sr = ip.height / ip.width;
+          var sw = 250, sh = sw * sr;
+          if (sh > 58) { sh = 58; sw = sh / sr; }
+          doc.addImage(sg.signature, 'PNG', M + 14, y - sh - 2, sw, sh, undefined, 'FAST');
+          drew = true;
+        } catch (er) {}
+      }
+      if (!drew && sgName) {
+        doc.setFont('times', 'italic').setFontSize(20); ink(INK);
+        doc.text(sgName, M + 14, y - 8);
+      }
+      if (sg.on) {
+        doc.setFont('helvetica', 'normal').setFontSize(10.5); ink(INK);
+        doc.text(fmtDate(sg.on), M + 326, y - 7);
+      }
+      draw(MUTED, 0.6); doc.line(M + 8, y, M + 300, y); doc.line(M + 320, y, PW - M - 8, y);
+      doc.setFont('helvetica', 'normal').setFontSize(8.5); ink(MUTED);
+      doc.text('Signature' + (sgName ? '  ·  ' + sgName : ''), M + 8, y + 12);
+      doc.text('Date', M + 320, y + 12);
+      y += 36;
+    } else if (ride.paidOn) {
+      ens(100); y += 22;
+    } else {
+      ens(150); y += 50;
+      draw(MUTED, 0.6); doc.line(M + 8, y, M + 300, y); doc.line(M + 320, y, PW - M - 8, y);
+      doc.setFont('helvetica', 'normal').setFontSize(8.5); ink(MUTED);
+      doc.text('Signature', M + 8, y + 12); doc.text('Date', M + 320, y + 12);
+      y += 36;
+    }
+    draw(RUST, 1); doc.line(M, y, PW - M, y); y += 18;
     doc.setFont('helvetica', 'normal').setFontSize(10); ink(INK);
     doc.text('Respectfully submitted,', M, y); y += 17;
     doc.setFont('helvetica', 'bold').setFontSize(12.5); doc.text(BRAND.owner, M, y); y += 13;
     doc.setFont('helvetica', 'normal').setFontSize(8.8); ink(MUTED);
     doc.text('Owner · ' + BRAND.legal + ' (' + company + ')', M, y); y += 11;
     doc.text([phone, email, BRAND.web].join('  ·  '), M, y);
+
+    /* added to somebody else's file: whoever opened it numbers its pages */
+    if (ride.doc) return { from: page0, to: doc.getNumberOfPages() };
 
     var pages = doc.getNumberOfPages();
     for (var p = 1; p <= pages; p++) {
@@ -485,10 +566,15 @@
   /* The invoice and the receipt as one PDF: the letterhead of his estimates,
      the work, what has been paid and what is left. It reads its sums from the
      same place as the email and the page, so the three always agree. */
-  function buildReceiptPdf(pl, number) {
+  function buildReceiptPdf(pl, number, more) {
     if (!global.jspdf || !global.jspdf.jsPDF) throw new Error('the PDF engine did not load');
     if (!global.IVR) throw new Error('the invoice did not load');
     var IV = global.IVR, v = IV.view(pl, number);
+    /* more.est = { e, photos, signed }: the estimate the money was paid on, as a
+       file. It goes in behind the invoice, in the same PDF. */
+    var EST = (more && more.est && more.est.e && (more.est.e.options || []).some(function (o) {
+      return (o.items || []).some(real);
+    })) ? more.est : null;
     var doc = new global.jspdf.jsPDF({ unit: 'pt', format: 'letter' });
     var W = CONTENT, y = M, GOOD = [43, 106, 69];
     var company = BRAND.company;
@@ -633,10 +719,25 @@
 
     var payTitle = v.payments.length > 1 ? 'Payments received' : 'Payment received';
     var hL = 16 + v.payments.length * 18 + 4 + 24;
+    var lp = v.last, gap = 16, cwL = (W - gap) / 2, xR = M + cwL + gap;
+    var rowsR = v.extras ? 2 + (lp.tip > 0 ? 1 : 0) + (lp.fee > 0 ? 1 : 0) : 0, hR = 16 + rowsR * 18;
+
+    /* The close is measured before the payments are drawn. If the two cannot
+       both finish on this page they start the next one together - no page is
+       ever left with nothing on it but a signature. */
+    doc.setFont('helvetica', 'normal').setFontSize(9);
+    var closing = doc.splitTextToSize((v.full
+      ? 'Please keep this for your records. Any warranty on the work runs from the date above.'
+      : 'Please keep this for your records. We will send the updated invoice when the balance is paid.') +
+      (EST ? ' The estimate you ' + (EST.signed ? 'signed' : 'were given') +
+        (EST.e.no ? ' (' + safe(EST.e.no) + ')' : '') + ' follows this page.' : '') +
+      ' Any question at all, call or text ' + IV.CO.phone.replace(/ /g, '\u00a0') + '.', W);
+    var hClose = 20 + closing.length * 12 + 6 + 17 + 16 + 13 + 4, FLOOR = PH - 36;
+    var hPay = v.extras ? 18 + Math.max(hL, hR) : hL + 18;
+    if (y + hPay + hClose > FLOOR && y > M + 80 && hPay + hClose < FLOOR - M - 6) { doc.addPage(); y = M + 6; }
+
     if (v.extras) {
       /* what has been paid on the left; what this payment was made of on the right */
-      var lp = v.last, gap = 16, cwL = (W - gap) / 2, xR = M + cwL + gap;
-      var rowsR = 2 + (lp.tip > 0 ? 1 : 0) + (lp.fee > 0 ? 1 : 0), hR = 16 + rowsR * 18;
       ens(18 + Math.max(hL, hR) + 6); y += 18;
       var y0 = y;
       sec(payTitle, 0, M, cwL); var yl = y0 + 16;
@@ -655,14 +756,10 @@
     }
 
     /* The close */
-    ens(96); y += 20;
+    if (y + hClose > FLOOR) { doc.addPage(); y = M + 6; }
+    y += 20;
     doc.setFont('helvetica', 'normal').setFontSize(9); ink(MUTED);
-    doc.splitTextToSize((v.full
-      ? 'Please keep this for your records. Any warranty on the work runs from the date above.'
-      : 'Please keep this for your records. We will send the updated invoice when the balance is paid.') +
-      ' Any question at all, call or text ' + IV.CO.phone.replace(/ /g, ' ') + '.', W).forEach(function (ln) {
-        doc.text(ln, M, y); y += 12;
-      });
+    closing.forEach(function (ln) { doc.text(ln, M, y); y += 12; });
     y += 6; draw(RUST, 1); doc.line(M, y, PW - M, y); y += 17;
     doc.setFont('helvetica', 'normal').setFontSize(10); ink(INK);
     doc.text('Respectfully,', M, y); y += 16;
@@ -670,17 +767,30 @@
     doc.setFont('helvetica', 'normal').setFontSize(8.8); ink(MUTED);
     doc.text('Owner · ' + BRAND.legal + ' (' + company + ')', M, y);
 
+    /* the estimate he paid on, behind the invoice in the same file */
+    var mine = doc.getNumberOfPages(), span = null;
+    if (EST) {
+      try {
+        span = buildEstimatePdf(EST.e, EST.photos, { doc: doc, signed: EST.signed || null,
+                                                     paidOn: EST.signed ? '' : (v.date || '') });
+      } catch (er) {
+        /* it could not be drawn: the invoice goes without it, and promises nothing */
+        return buildReceiptPdf(pl, number);
+      }
+    }
     var pages = doc.getNumberOfPages();
     for (var pg = 1; pg <= pages; pg++) {
       doc.setPage(pg);
       doc.setFont('helvetica', 'normal').setFontSize(7.5); ink(MUTED);
-      doc.text(company + '  ·  Invoice & receipt ' + safe(v.number) + '  ·  Page ' + pg + ' of ' + pages,
-               PW / 2, PH - 24, { align: 'center' });
+      doc.text(company + '  ·  ' + (pg <= mine
+          ? 'Invoice & receipt ' + safe(v.number)
+          : 'Estimate ' + safe(EST.e.no || '') + (EST.signed ? '  ·  signed copy' : '')) +
+        '  ·  Page ' + pg + ' of ' + pages, PW / 2, PH - 24, { align: 'center' });
     }
     var first = String(cu.name || 'Customer').trim().split(/\s+/)[0].replace(/[^\w-]+/g, '') || 'Customer';
-    var fn = company.replace(/[^\w]+/g, '-') + '-Invoice-' + first +
+    var fn = company.replace(/[^\w]+/g, '-') + (span ? '-Invoice-and-Estimate-' : '-Invoice-') + first +
              (v.number ? '-' + String(v.number).replace(/[^\w-]+/g, '') : '') + '.pdf';
-    return { fn: fn, blob: doc.output('blob'), pages: pages, view: v };
+    return { fn: fn, blob: doc.output('blob'), pages: pages, view: v, est: !!span };
   }
 
   global.AIOPDF = { estimate: buildEstimatePdf, receipt: buildReceiptPdf, money: money, bulletsFrom: bulletsFrom };

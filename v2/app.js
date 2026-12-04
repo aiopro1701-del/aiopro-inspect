@@ -1890,10 +1890,11 @@
     var mine = CHG;
     if (!mine || mine.scopeAsked || mine.noRcpt) return;
     mine.scopeAsked = true;
-    function from(d) {
+    function from(d, loose) {
       if (!d) return;
       var pl = d.payload || {}, c = pl.customer || {};
-      mine.scope = { title: String(pl.title || '').trim(), lines: ivrLinesOf(d), number: d.number || '' };
+      mine.scope = { title: String(pl.title || '').trim(), lines: ivrLinesOf(d), number: d.number || '', est: ivrEstRef(d) };
+      if (loose === true) mine.scope.loose = true;
       if (!mine.email && c.email) mine.email = String(c.email).trim();
       if (!mine.phone && c.phone) mine.phone = String(c.phone).trim();
       if (!mine.number && d.number && mine.kind === 'est') mine.number = d.number;
@@ -1910,9 +1911,13 @@
       p = (WORK.rows ? Promise.resolve(WORK.rows) : API.work()).then(function (list) {
         list = (list || []).filter(same);
         var rc = list.filter(function (d) { return d.kind === 'receipt'; }).slice(0, 4);
+        var rank = function (d) {
+          var s = String(d.status || '');
+          return /booked/.test(s) ? 0 : (/signed/.test(s) ? 1 : (/closed/.test(s) ? 2 : 3));
+        };
         var es = list.filter(function (d) {
           return d.kind === 'estimate' && /signed|booked|closed|sent/.test(String(d.status || ''));
-        })[0];
+        }).sort(function (a, b) { return rank(a) - rank(b); })[0];
         /* the invoice this job's deposit started is the one that names this closing */
         return rc.reduce(function (q, d) {
           return q.then(function (hit) {
@@ -1927,9 +1932,17 @@
             mine.inv = { id: inv.id, share: inv.share_id, number: inv.number || '', pl: ipl };
             if (!mine.email && ic.email) mine.email = String(ic.email).trim();
             if (!mine.phone && ic.phone) mine.phone = String(ic.phone).trim();
-            return null;
+            /* a paper written before the estimate rode with it: the estimate it names, and no other */
+            var named = (!ipl.est && ipl.estimate) ? list.filter(function (d) {
+              return d.kind === 'estimate' && d.number === ipl.estimate;
+            })[0] : null;
+            return named ? API.doc(named.id).then(function (d) {
+              var r = ivrEstRef(d);
+              if (r) mine.estNow = r;
+            }) : null;
           }
-          return es ? API.doc(es.id).then(from) : null;
+          var firm = !!es && /booked|signed|closed/.test(String(es.status || ''));
+          return es ? API.doc(es.id).then(function (d) { from(d, !firm); }) : null;
         });
       });
     }
@@ -1963,6 +1976,8 @@
       var sum = r2(sl.reduce(function (s, l) { return s + (Number(l.price) || 0); }, 0));
       if (sl.length && total > 0 && Math.abs(sum - total) < 0.005) lines = sl;
       else {
+        /* an estimate at this address that was never accepted and does not add up to this job says nothing about it */
+        if (sc.loose) { sl = []; title = ''; est = C.number || ''; }
         var names = sl.filter(function (l) { return l.title && l.price >= 0; }).map(function (l) { return l.title; });
         var head = String(C.what || '').trim() || title || 'Chimney work';
         lines = [{ title: head, detail: (names.length > 1 || (names.length === 1 && names[0] !== head)) ? names.join('\n') : '',
@@ -1990,10 +2005,14 @@
     var old = [{ title: 'Paid toward the job', detail: '', price: works }];
     if (tips > 0) old.push({ title: 'Tip', detail: 'Thank you', price: tips });
     if (fees > 0) old.push({ title: 'Card processing', detail: '', price: fees });
+    /* the estimate this money is paid on rides with the paper */
+    var ref = ivrEstOf(C);
     return {
       v: 2,
       customer: { name: C.cust, address: C.addr, phone: C.phone, email: C.email },
-      title: title, estimate: est,
+      title: title, estimate: est || (ref && ref.number) || '',
+      est: (ref && ref.id && ref.share) ? { id: ref.id, share: ref.share, number: ref.number || est || '',
+                                           signer: ref.signer || '', signedOn: ref.signedOn || '' } : null,
       closing: (C.edit && C.edit.id) || C.newId,
       job: { lines: lines, total: total > 0 ? total : r2(p.base) },
       payments: pays,
@@ -2001,37 +2020,178 @@
     };
   }
 
-  /* Hand the paper to the mailer. The PDF is the same paper as a file; if the
-     phone cannot build it in a few seconds the email goes without it - the
-     customer never waits on it. */
+  /* ---------- the estimate he paid on goes with the paper ----------
+     The customer keeps one email with everything in it: the invoice, the
+     receipt, and the estimate the money was paid on - the file itself, as it
+     was signed, behind the invoice in the same PDF, and one tap away from the
+     email and from the page. Only an estimate the app is sure of is sent. */
+  var EST_DOCS = {};
+  function ivrDayOf(iso) {            /* the day in St. Louis, whatever the phone thinks */
+    var s = '';
+    try { s = new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); } catch (e) {}
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : String(iso || '').slice(0, 10);
+  }
+  function ivrSignedOn(d) {
+    if (!d || !d.signed_at) return '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(String(d.sign_date || '')) ? String(d.sign_date) : ivrDayOf(d.signed_at);
+  }
+  /* what the paper remembers of the estimate: enough to name it and to open it */
+  function ivrEstRef(d) {
+    if (!d || !d.id || !d.share_id || (d.kind && d.kind !== 'estimate')) return null;
+    EST_DOCS[d.id] = d;
+    return { id: d.id, share: d.share_id, number: d.number || '',
+             signer: d.signed_at ? String(d.signer_name || '').trim() : '', signedOn: ivrSignedOn(d) };
+  }
+  /* Which estimate this money is paid on, if any: the one the payment was
+     started from, the one the paper already names, or one at the same address
+     whose lines add up to this very job. Never a guess. */
+  function ivrEstOf(C) {
+    if (!C) return null;
+    if (C.estNow && C.estNow.id) return C.estNow;
+    var prev = (C.inv && C.inv.pl) || null, sc = C.scope || {};
+    if (prev && prev.est && prev.est.id) return prev.est;
+    if (!sc.est || !sc.est.id) return null;
+    if (C.doc && C.doc === sc.est.id) return sc.est;
+    var total = Number(C.total) || 0, sl = sc.lines || [];
+    var sum = r2(sl.reduce(function (s, l) { return s + (Number(l.price) || 0); }, 0));
+    return (sl.length && total > 0 && Math.abs(sum - total) < 0.005) ? sc.est : null;
+  }
+  /* An estimate that was not signed when the payment began may have been
+     signed since - he signs, then he pays. Look once more, briefly. */
+  function ivrEstFresh(mine, go) {
+    var ref = ivrEstOf(mine);
+    if (!ref || ref.signedOn) { go(); return; }
+    var done = false, once = function () { if (!done) { done = true; go(); } };
+    API.doc(ref.id).then(function (d) { var r = ivrEstRef(d); if (r && r.signedOn) mine.estNow = r; }).then(once, once);
+    setTimeout(once, 2500);
+  }
+
+  /* His signature is a small drawing on a wide pad. The empty pad is cut away
+     so that it prints at a size that reads. Whatever goes wrong, the drawing
+     is used as it came. */
+  function ivrSigTrim(src) {
+    return new Promise(function (ok) {
+      if (!/^data:image\/png;base64,/.test(String(src || ''))) { ok(''); return; }
+      var done = false, out = function (s) { if (!done) { done = true; ok(s); } };
+      setTimeout(function () { out(src); }, 1500);
+      try {
+        var im = new Image();
+        im.onload = function () {
+          try {
+            var w = im.naturalWidth, h = im.naturalHeight;
+            if (!(w > 0 && h > 0) || w * h > 6000000) { out(src); return; }
+            var c = document.createElement('canvas'); c.width = w; c.height = h;
+            var g = c.getContext('2d'); g.drawImage(im, 0, 0);
+            var px = g.getImageData(0, 0, w, h).data, x0 = w, y0 = h, x1 = -1, y1 = -1, x, y, i;
+            for (y = 0; y < h; y++) {
+              for (x = 0; x < w; x++) {
+                i = (y * w + x) * 4;
+                if (px[i + 3] > 24 && px[i] + px[i + 1] + px[i + 2] < 690) {
+                  if (x < x0) x0 = x;
+                  if (x > x1) x1 = x;
+                  if (y < y0) y0 = y;
+                  if (y > y1) y1 = y;
+                }
+              }
+            }
+            if (x1 < 0) { out(''); return; }                    /* an empty pad is no signature */
+            var m = Math.round(Math.max(w, h) * 0.012) + 2;
+            x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m);
+            x1 = Math.min(w - 1, x1 + m); y1 = Math.min(h - 1, y1 + m);
+            var cw = x1 - x0 + 1, ch = y1 - y0 + 1, k = Math.min(1, 900 / cw);
+            var c2 = document.createElement('canvas');
+            c2.width = Math.max(1, Math.round(cw * k)); c2.height = Math.max(1, Math.round(ch * k));
+            c2.getContext('2d').drawImage(c, x0, y0, cw, ch, 0, 0, c2.width, c2.height);
+            out(c2.toDataURL('image/png'));
+          } catch (e) { out(src); }
+        };
+        im.onerror = function () { out(src); };
+        im.src = src;
+      } catch (e) { out(src); }
+    });
+  }
+
+  /* The estimate as a file: what it says, its photographs, and how it was
+     signed. Asked for fresh, so a signature a minute old is on it. It answers
+     within a few seconds or not at all, and it never fails loudly. */
+  function ivrEstFile(ref) {
+    return new Promise(function (ok) {
+      if (!ref || !ref.id) { ok(null); return; }
+      var d = null, shots = null, over = false, left = 2;
+      function fin() {
+        if (over) return;
+        over = true;
+        d = d || EST_DOCS[ref.id] || null;
+        var pl = d && d.payload;
+        if (!pl || !(pl.options || []).length) { ok(null); return; }
+        /* an estimate from the older builder carries one price on the option itself: read it as one line */
+        var opts = (pl.options || []).map(function (o) {
+          o = o || {};
+          if (o.items && o.items.length) return o;
+          return { name: o.name || o.title || '', summary: o.summary || '', disc: o.disc,
+                   items: [{ name: o.title || o.name || 'The work', desc: o.detail || '', qty: 1, price: o.price, opt: false }] };
+        });
+        var e = { no: d.number || ref.number || '', title: pl.title || '', customer: pl.customer || {},
+                  found: pl.found || '', notes: pl.notes || '', tax: pl.tax || '', options: opts,
+                  preparedBy: pl.preparedBy || '', visitDate: pl.visitDate || pl.date || '' };
+        if (!d.signed_at) { ok({ e: e, photos: shots || [], signed: null }); return; }
+        ivrSigTrim(d.signature).then(function (sig) {
+          ok({ e: e, photos: shots || [],
+               signed: { name: String(d.signer_name || '').trim(), on: ivrSignedOn(d), signature: sig,
+                         choices: (d.choices || []).map(Number) } });
+        });
+      }
+      function one() { if (--left <= 0) fin(); }
+      setTimeout(fin, 5000);
+      API.doc(ref.id).then(function (x) { if (x && x.id) { d = x; EST_DOCS[ref.id] = x; } }).then(one, one);
+      API.docPhotos(ref.id).then(function (rows) {
+        shots = (rows || []).map(function (r) { return { src: r.data, cap: r.item || '' }; });
+      }).then(one, one);
+    });
+  }
+
+  /* Hand the paper to the mailer. The PDF is the same paper as a file, with
+     the estimate behind it; if the phone cannot build it in a few seconds the
+     email goes with what there is - the customer never waits on it. */
   function ivrSend(share, pl, number, to, done) {
-    var link = rcptLink(share), v = window.IVR.view(pl, number);
-    var body = { action: 'send', v2: true, key: API.key(), id: share, kind: 'receipt', base: ivrBase(), to: to,
-                 subject: window.IVR.subject(v), message: window.IVR.text(v, link) };
-    var gone = false;
+    var link = rcptLink(share), v = window.IVR.view(pl, number), base = ivrBase();
+    var body = { action: 'send', v2: true, key: API.key(), id: share, kind: 'receipt', base: base, to: to,
+                 subject: window.IVR.subject(v), message: window.IVR.text(v, link, base) };
+    var gone = false, built = false, engine = false;
     function post(pdf) {
       if (gone) return;
       gone = true;
       if (pdf) { body.pdf = pdf.b64; body.pdfName = pdf.fn; } else body.noPdf = true;
-      body.html = window.IVR.emailHtml(v, link, { base: ivrBase(), pdf: !!pdf });
+      body.html = window.IVR.emailHtml(v, link, { base: base, pdf: !!pdf, estPdf: !!(pdf && pdf.est) });
       fetch(MAILER, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
         .then(function (r) { return r.json(); })
-        .then(function (j) { done(!!(j && j.ok), (j && j.ok) ? '' : ((j && j.error) || 'the mailer did not answer'), !!pdf); })
-        .catch(function (e) { done(false, (e && e.message) || 'no signal', false); });
+        .then(function (j) {
+          done(!!(j && j.ok), (j && j.ok) ? '' : ((j && j.error) || 'the mailer did not answer'), !!pdf, !!(pdf && pdf.est));
+        })
+        .catch(function (e) { done(false, (e && e.message) || 'no signal', false, false); });
     }
-    var t = setTimeout(function () { post(null); }, 9000);
-    pdfReady().then(function () {
-      var out = window.AIOPDF.receipt(pl, number);
-      return blobB64(out.blob).then(function (b64) { clearTimeout(t); post({ b64: b64, fn: out.fn }); });
-    }).catch(function () { clearTimeout(t); post(null); });
+    function build(est) {
+      if (built || gone) return;
+      built = true;
+      var out = null;
+      try { out = window.AIOPDF.receipt(pl, number, est ? { est: est } : null); } catch (e) { out = null; }
+      if (!out) { post(null); return; }
+      blobB64(out.blob).then(function (b64) { post({ b64: b64, fn: out.fn, est: !!out.est }); },
+                             function () { post(null); });
+    }
+    var estFile = ivrEstFile(v.est ? pl.est : null);
+    var t = setTimeout(function () { if (engine) build(null); else post(null); }, 9000);
+    pdfReady().then(function () { engine = true; return estFile; })
+      .then(function (est) { clearTimeout(t); build(est); })
+      .catch(function () { clearTimeout(t); post(null); });
   }
 
   function chgRcptMail(mine) {
     var R = mine.rcpt, to = String(mine.email || '').trim();
     if (!R || !R.share || R.sending || !mailOk(to)) return;
     R.sending = true; R.err = '';
-    ivrSend(R.share, R.pl, R.number, to, function (ok, err, pdf) {
-      R.sending = false; R.sent = !!ok; R.to = ok ? to : ''; R.pdf = !!(ok && pdf);
+    ivrSend(R.share, R.pl, R.number, to, function (ok, err, pdf, est) {
+      R.sending = false; R.sent = !!ok; R.to = ok ? to : ''; R.pdf = !!(ok && pdf); R.est = !!(ok && est);
       R.err = ok ? '' : (err || 'the mailer did not answer');
       if (ok && R.id) { API.docSent(R.id).catch(function () {}); WORK.rows = null; }
       chgRepaint(mine);
@@ -2075,7 +2235,7 @@
     }
     mine.rcptBusy = true; mine.rcptErr = '';
     if (!auto) chgRepaint(mine);
-    chgScopeThen(mine, function () {
+    chgScopeThen(mine, function () { ivrEstFresh(mine, function () {
       var pl;
       try { pl = chgIvr(mine); }
       catch (e) {
@@ -2102,7 +2262,7 @@
         mine.rcptBusy = false; mine.rcptErr = (e && e.message) || 'It did not save.';
         chgRepaint(mine);
       });
-    });
+    }); });
   }
   function chgRcptAuto() {
     if (CHG && CHG.paid && CHG.paid.amount > 0 && !CHG.noRcpt && !CHG.rcpt && mailOk(CHG.email)) chgRcpt(true);
@@ -2118,7 +2278,7 @@
       var text = (first ? first + ', ' : '') + 'thank you — ' + money(p.amount) +
                  ' received. Here is your invoice and receipt from AIO Pro Chimney: ' + link;
       h += '<b>' + (R.number ? esc(R.number) + ' · ' : '') + (R.sent ? 'sent' : 'ready') + '</b><div class="s" id="g_rcptsay">' +
-        (R.sent ? 'Emailed to ' + esc(R.to || CHG.email) + ' — the invoice and the receipt in one' + (R.pdf ? ', with the PDF.' : '.')
+        (R.sent ? 'Emailed to ' + esc(R.to || CHG.email) + ' — the invoice and the receipt in one' + (R.pdf ? (R.est ? ', with the PDF and the estimate he paid on.' : ', with the PDF.') : '.')
           : (R.err ? 'The email did not go: ' + esc(R.err)
             : (R.sending ? 'Sending it to ' + esc(CHG.email) + '…'
               : 'No email on it yet — put it in below, or text him the link.'))) + '</div>' +

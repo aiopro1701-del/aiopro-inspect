@@ -133,6 +133,13 @@
     v.date = v.last ? v.last.on : '';
     v.status = v.full ? 'PAID IN FULL' : (v.payments.length > 1 ? 'PAYMENT RECEIVED' : 'DEPOSIT RECEIVED');
     v.kind = 'Invoice & Receipt';
+    /* the estimate the work was agreed on travels with the paper */
+    var e = pl.est || null, sh = String((e && e.share) || '').trim();
+    v.est = /^[a-z0-9]{6,40}$/.test(sh) ? {
+      share: sh, number: String(e.number || v.estimate || '').trim(),
+      signer: String(e.signer || '').trim(), signedOn: String(e.signedOn || '').trim()
+    } : null;
+    if (v.est && !v.estimate) v.estimate = v.est.number;
     v.by = (v.last && v.last.by) || String(pl.by || '');
     /* the last payment had something on top of the work */
     v.extras = !!(v.last && (v.last.tip > 0 || v.last.fee > 0));
@@ -144,6 +151,18 @@
   }
   function chargedLabel(p) {
     return p.method === 'Card' ? 'Charged to your card' : 'Total received';
+  }
+
+  /* the estimate behind the paper: where it opens, what it is called, how it was signed */
+  function estUrl(v, base) {
+    return (v && v.est) ? String(base || '') + 'sign.html?d=' + encodeURIComponent(v.est.share) : '';
+  }
+  function estName(v) {
+    return (v && v.est) ? (v.est.signedOn ? 'The estimate you signed' : 'The estimate for this work') : '';
+  }
+  function estSaid(v) {
+    if (!v || !v.est || !v.est.signedOn) return '';
+    return 'Signed' + (v.est.signer ? ' by ' + v.est.signer : '') + ' on ' + day(v.est.signedOn);
   }
 
   function subject(v) {
@@ -168,7 +187,7 @@
       ' is due on completion.';
   }
 
-  function text(v, link) {
+  function text(v, link, base) {
     var L = [];
     L.push('Hello ' + first(v.customer.name) + ',', '');
     L.push('Thank you for choosing ' + CO.name + '. ' + said(v), '');
@@ -186,6 +205,9 @@
       L.push(chargedLabel(v.last) + ': ' + money(v.last.charged));
     }
     L.push('', 'View or print it here:', link, '');
+    if (v.est && base) {
+      L.push(estName(v) + (v.est.number ? ' (' + v.est.number + ')' : '') + ':', estUrl(v, base), '');
+    }
     L.push(CO.owner, CO.name, CO.phone);
     return L.join('\n');
   }
@@ -266,7 +288,9 @@
     h += '<tr><td style="' + pad + 'padding-top:18px;' + FONT + 'font-size:15px;line-height:1.55;color:' + INK + '">' +
       'Hello ' + esc(first(v.customer.name)) + ',<br><br>Thank you for choosing ' + esc(CO.name) + '. ' +
       esc(said(v)) + ' This email is your invoice and your receipt in one' +
-      (o.pdf ? ', and a PDF copy is attached for your records.' : '.') + '</td></tr>';
+      (!o.pdf ? '.' : ((o.estPdf && v.est)
+        ? '. The attached PDF holds both, followed by the estimate you ' + (v.est.signedOn ? 'signed' : 'were given') + '.'
+        : ', and a PDF copy is attached for your records.')) + '</td></tr>';
 
     h += '<tr><td style="' + pad + 'padding-top:18px"><table role="presentation" width="100%" cellpadding="0" ' +
       'cellspacing="0" style="border-collapse:collapse;border:1px solid ' + RULE + '">' +
@@ -310,9 +334,25 @@
         '</table></td></tr>';
     }
 
-    h += '<tr><td align="center" style="' + pad + 'padding-top:26px"><a href="' + esc(link) + '" style="' + FONT +
-      'display:inline-block;padding:14px 26px;border-radius:8px;font-weight:bold;text-decoration:none;' +
-      'font-size:15px;background:' + RUST + ';color:#ffffff;border:2px solid ' + RUST + '">View or print it</a></td></tr>';
+    /* the estimate the money was paid on: named, and one tap away */
+    var eu = estUrl(v, o.base);
+    if (eu) {
+      var under = [estSaid(v), o.estPdf ? 'A copy is in the attached PDF, behind the invoice.' : ''].filter(Boolean);
+      h += sec(estName(v).toUpperCase());
+      h += '<tr><td style="' + pad + 'padding-top:12px;' + FONT + 'font-size:14.5px;line-height:1.5;color:' + INK + '">' +
+        '<b>Estimate' + (v.est.number ? ' ' + esc(v.est.number) : '') + '</b>' +
+        (v.jobTitle ? ' &mdash; ' + esc(v.jobTitle) : '') +
+        (under.length ? '<div style="color:#5f5953;font-size:13px;margin-top:3px">' + under.map(esc).join('<br>') + '</div>' : '') +
+        '</td></tr>';
+    }
+    function btn(href, label, solid) {
+      return '<a href="' + esc(href) + '" style="' + FONT + 'display:inline-block;margin:0 5px 10px;padding:14px 22px;' +
+        'border-radius:8px;font-weight:bold;text-decoration:none;font-size:15px;background:' + (solid ? RUST : '#ffffff') +
+        ';color:' + (solid ? '#ffffff' : RUST) + ';border:2px solid ' + RUST + '">' + label + '</a>';
+    }
+    h += '<tr><td align="center" style="' + pad + 'padding-top:26px">' +
+      btn(link, eu ? 'View the invoice &amp; receipt' : 'View or print it', true) +
+      (eu ? btn(eu, v.est.signedOn ? 'View the signed estimate' : 'View the estimate', false) : '') + '</td></tr>';
 
     h += '<tr><td style="' + pad + 'padding-top:20px;' + FONT + 'font-size:13px;line-height:1.55;color:#5f5953">' +
       (v.full
@@ -329,5 +369,6 @@
 
   global.IVR = { CO: CO, view: view, money: money, day: day, bullets: bullets, method: method,
                  subject: subject, text: text, emailHtml: emailHtml, said: said, payLine: payLine,
-                 chargedLabel: chargedLabel, logoUrl: logoUrl, first: first };
+                 chargedLabel: chargedLabel, logoUrl: logoUrl, first: first,
+                 estUrl: estUrl, estName: estName, estSaid: estSaid };
 })(typeof window !== 'undefined' ? window : globalThis);

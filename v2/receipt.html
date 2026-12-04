@@ -67,6 +67,11 @@ h1{font-size:20px;letter-spacing:.1em;text-transform:uppercase;text-align:center
 .note{color:var(--soft);font-size:13.5px;margin-top:22px;line-height:1.55}
 .sig{margin-top:24px;border-top:1.5px solid var(--rust);padding-top:12px;font-size:14px;color:#57534e;line-height:1.5}
 .sig b{color:var(--dark);font-size:15.5px}
+.est{padding:12px 0 0;font-size:15px}
+.est .nm{font-weight:650}
+.est .s{color:var(--soft);font-size:13.5px;margin-top:2px}
+a.btn{text-decoration:none;line-height:1.35}
+.btn.ghost{background:#fff;color:var(--rust);border:2px solid var(--rust);margin-top:12px}
 .center{text-align:center;padding:60px 20px;color:#777}
 .err{background:#fdeceb;color:var(--bad);border-radius:12px;padding:16px;margin:24px 0}
 
@@ -92,8 +97,8 @@ h1{font-size:20px;letter-spacing:.1em;text-transform:uppercase;text-align:center
   </div>
   <div id="root" class="pad"><div class="center">Loading your invoice&hellip;</div></div>
 </div>
-<script src="config.js?v=202612040200"></script>
-<script src="ivr.js?v=202612040200"></script>
+<script src="config.js?v=202612040300"></script>
+<script src="ivr.js?v=202612040300"></script>
 <script>
 (function () {
   'use strict';
@@ -179,6 +184,17 @@ h1{font-size:20px;letter-spacing:.1em;text-transform:uppercase;text-align:center
         (p.tip > 0 ? row('Tip &mdash; thank you', esc(IV.money(p.tip)), 'plain') : '') +
         (p.fee > 0 ? row('Card processing fee', esc(IV.money(p.fee)), 'plain') : '') +
         row(esc(IV.chargedLabel(p)), esc(IV.money(p.charged)), 'tot');
+    }
+
+    /* the estimate the money was paid on: named here, and one tap away */
+    var eu = IV.estUrl ? IV.estUrl(v, '') : '';
+    if (eu) {
+      h += '<div class="sec">' + esc(IV.estName(v)) + '</div>' +
+        '<div class="est"><div class="nm">Estimate' + (v.est.number ? ' ' + esc(v.est.number) : '') +
+        (v.jobTitle ? ' &mdash; ' + esc(v.jobTitle) : '') + '</div>' +
+        (IV.estSaid(v) ? '<div class="s">' + esc(IV.estSaid(v)) + '</div>' : '') +
+        '<a class="btn ghost noprint" id="est" href="' + esc(eu) + '">' +
+        (v.est.signedOn ? 'View the signed estimate' : 'View the estimate') + '</a></div>';
     }
 
     h += '<div class="noprint"><button class="btn" id="pdf" type="button">Save or print as a PDF</button></div>';
