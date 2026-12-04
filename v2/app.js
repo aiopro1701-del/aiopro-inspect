@@ -606,15 +606,15 @@
       if (INV.rcptShare) {
         var rl = rcptLink(INV.rcptShare);
         var rmsg = receiptText(rl);
-        h += '<div class="card good-note"><b>Receipt ready</b>' +
+        h += '<div class="card good-note"><b>' + (INV.rcptNo ? esc(INV.rcptNo) + ' \u00b7 ' : '') + 'Invoice &amp; receipt ready</b>' +
           '<div class="s">' + (INV.rcptSent
-            ? 'Emailed to ' + esc(INV.email) + ' automatically.'
+            ? 'Emailed to ' + esc(INV.email) + ' \u2014 the invoice and the receipt in one' + (INV.rcptPdf ? ', with the PDF.' : '.')
             : (INV.rcptErr
                ? 'The email did not go: ' + esc(INV.rcptErr)
                : (INV.email ? 'Sending it to ' + esc(INV.email) + '\u2026'
                             : 'No email on file \u2014 text him the link below.'))) + '</div>' +
           '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="' +
-            esc(rl) + '">Open the receipt</a></div></div>';
+            esc(rl) + '">Open it</a></div></div>';
         h += '<div class="actions">' +
           (INV.phone ? '<a class="btn primary" data-act="iv-sent" href="sms:' + esc(tel(INV.phone)) +
             '?&body=' + encodeURIComponent(rmsg) + '">Text it to him</a>' : '') +
@@ -624,22 +624,11 @@
           '<button class="btn ghost" data-act="back">Back</button></div>';
       } else {
         h += '<div class="actions">' +
-          '<button class="btn primary" data-act="iv-receipt">Make the receipt</button>' +
+          '<button class="btn primary" data-act="iv-receipt">Send the invoice &amp; receipt</button>' +
           '<button class="btn" data-act="iv-close">Close the job</button>' +
           '<button class="btn ghost" data-act="back">Back</button></div>';
       }
 
-      /* The branded invoice is the company's own document, with its number
-         and its letterhead. It goes out from Refael and from nobody else. */
-      if (INV.number) {
-        h += '<div class="card good-note"><b>Invoice ' + esc(INV.number) + '</b>' +
-          '<div class="s">Issued on the company letterhead.</div>' +
-          (INV.share ? '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="sign.html?d=' +
-            esc(INV.share) + '">Open the invoice</a></div>' : '') +
-          '</div>';
-      } else if (role() === 'owner') {
-        h += '<button class="btn quiet" data-act="iv-issue">Issue the branded invoice</button>';
-      }
     } else {
       h += '<div class="actions">' +
         '<button class="btn primary" data-act="iv-charge">Take the card</button>' +
@@ -656,105 +645,57 @@
            'receipt.html?d=' + encodeURIComponent(share);
   }
 
-  /* His own receipt, saved as a document so it has a number and a link, and
-     so it is on the customer's file afterwards. */
+  /* The same paper for a payment taken on the Payment screen: the lines he
+     wrote are the invoice, and what came in is the receipt. Saved as a
+     document, so it has a number and a link and sits on the customer's file. */
+  function invPaper() {
+    var who = (state.me && state.me.name) || '';
+    var work = invWork(), paid = r2(INV.paid), fee = FEE.on ? feeOn(work) : 0;
+    if (!(fee > 0) || fee >= paid) fee = 0;
+    var lines = (INV.items || []).filter(function (i) { return i.what || Number(i.price); })
+      .map(function (i) { return { title: i.what || 'Chimney work', detail: i.desc || '', price: r2(i.price) }; });
+    var old = lines.slice();
+    if (fee > 0) old.push({ title: 'Card processing', detail: '', price: fee });
+    return {
+      v: 2,
+      customer: { name: INV.name, address: INV.address, phone: INV.phone, email: INV.email },
+      title: '', estimate: '',
+      job: { lines: lines, total: r2(paid - fee) },
+      payments: [{ on: today(), label: 'Payment in full', method: INV.method || 'Cash',
+                   work: r2(paid - fee), tip: 0, fee: fee, charged: paid, by: who }],
+      options: old, paid: paid, method: INV.method || 'Cash', paidOn: today(), by: who
+    };
+  }
   function invReceipt() {
     invRead();
     if (!(INV.paid > 0)) { alert('Nothing has been paid yet.'); return; }
     var btn = document.querySelector('[data-act="iv-receipt"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Preparing\u2026'; }
-    var lines = (INV.items || []).filter(function (i) { return i.what || Number(i.price); })
-      .map(function (i) { return { title: i.what, detail: i.desc || '', price: Number(i.price) || 0 }; });
-    if (FEE.on) {
-      var fw = invWork(), ff = feeOn(fw);
-      if (ff > 0) lines.push({ title: 'Card processing', detail: '', price: ff });
-    }
-    API.saveDoc({
-      id: INV.rcptId || '',
-      kind: 'receipt',
-      title: INV.name || '',
-      payload: {
-        customer: { name: INV.name, address: INV.address, phone: INV.phone, email: INV.email },
-        options: lines,
-        paid: INV.paid,
-        method: INV.method || 'Cash',
-        paidOn: today(),
-        by: (state.me && state.me.name) || ''
-      }
-    }).then(function (r) {
-      INV.rcptId = r.id; INV.rcptShare = r.share_id;
+    var mine = INV, pl = invPaper();
+    API.saveDoc({ id: INV.rcptId || '', kind: 'receipt', title: INV.name || '', payload: pl }).then(function (r) {
+      mine.rcptId = r.id; mine.rcptShare = r.share_id; mine.rcptNo = r.number || ''; mine.rcptPl = pl;
       WORK.rows = null;
-      rcptAutoSend(r.share_id);
-      invScreen();
+      invRcptMail(mine);
+      if (INV === mine) invScreen();
     }).catch(function (e) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Make the receipt'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Send the invoice & receipt'; }
       alert(e.message);
     });
   }
 
-
-  /* The receipt goes out by itself. He takes the money, and the customer has
-     the receipt in her inbox before he is back in the van — nobody has to
-     remember to press anything. */
-  function invNow() { return INV; }
-  function rcptEmailHtml(link, src) {
-    var INV = src || invNow();
-    var RUST = '#b3541e';
-    function m(n) { return '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-    var rows = (INV.items || []).filter(function (i) { return i.what || Number(i.price); });
-    var h = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;' +
-      'color:#1c1917;max-width:580px">';
-    h += '<p style="margin:0 0 10px">Hello ' + esc(firstName(INV.name)) + ',</p>';
-    h += '<p style="margin:0 0 10px">Thank you — your payment of <b>' + esc(m(INV.paid)) +
-      '</b> has been received' + (INV.method ? ' by ' + esc(INV.method) : '') +
-      '. Your receipt is attached below and you can open it any time.</p>';
-    h += '<p style="margin:18px 0 6px;font-size:13px;font-weight:bold;letter-spacing:1px;color:' +
-      RUST + '">WHAT YOU PAID FOR</p>';
-    h += '<table role="presentation" style="border-collapse:collapse;width:100%;max-width:520px">';
-    rows.forEach(function (it) {
-      h += '<tr><td style="padding:5px 0;border-bottom:1px solid #eee">' + esc(it.what || 'Chimney work') +
-        '</td><td style="padding:5px 0 5px 12px;border-bottom:1px solid #eee;text-align:right;' +
-        'white-space:nowrap">' + esc(m(it.price)) + '</td></tr>';
-    });
-    h += '<tr><td style="padding:7px 0;font-weight:bold">TOTAL PAID</td>' +
-      '<td style="padding:7px 0 7px 12px;text-align:right;font-weight:bold;color:' + RUST + '">' +
-      esc(m(INV.paid)) + '</td></tr></table>';
-    h += '<div style="margin:22px 0 6px"><a href="' + esc(link) + '" style="display:inline-block;' +
-      'padding:13px 22px;border-radius:8px;font-weight:bold;text-decoration:none;' +
-      'font-family:Arial,sans-serif;font-size:15px;background:' + RUST + ';color:#ffffff;' +
-      'border:2px solid ' + RUST + '">View your receipt</a></div>';
-    h += '<p style="margin:22px 0 0;color:#57534e;font-size:13px;line-height:1.5">Respectfully,<br>' +
-      '<b style="color:#1c1917;font-size:15px">Refael Maman</b><br>' +
-      'Owner · AIOPRO LLC (AIO Pro Chimney)<br>' +
-      '(314) 379-2871 · Aiopro1701@gmail.com · aioprochimney.com<br>' +
-      'Licensed General Contractor · Insured · CSIA Member · NCSG Member · BBB Accredited</p>';
-    return h + '</div>';
-  }
-
-  function rcptAutoSend(share, src, done) {
-    var INV = src || invNow();
-    var to = String(INV.email || '').trim();
-    if (!/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(to) || !share) return;
-    var link = rcptLink(share);
-    fetch(MAILER, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({
-        action: 'send', v2: true, key: API.key(), id: share, kind: 'receipt',
-        base: location.origin + location.pathname.replace(/[^/]*$/, ''),
-        to: to,
-        subject: 'Your receipt from AIO Pro Chimney',
-        message: 'Hello ' + firstName(INV.name) + ',\n\nThank you. Your payment of ' + money(INV.paid) +
-          ' has been received. Your receipt:\n' + link + '\n\nRefael Maman\nAIO Pro Chimney',
-        html: rcptEmailHtml(link, INV), noPdf: true
-      })
-    }).then(function (r) { return r.json(); }).then(function (j) {
-      INV.rcptSent = !!(j && j.ok);
-      INV.rcptErr = (j && j.ok) ? '' : ((j && j.error) || 'the mailer did not answer');
-      if (done) done(); else if (state.tab === 'pay') invScreen();
-    }).catch(function (e) {
-      INV.rcptErr = e.message;
-      if (done) done();
+  /* It goes out by itself. He takes the money, and the customer has the
+     invoice and the receipt in her inbox before he is back in the van. */
+  function invRcptMail(mine) {
+    mine = mine || INV;
+    var to = String(mine.email || '').trim();
+    if (!mine.rcptShare || !mailOk(to)) return;
+    mine.rcptErr = ''; mine.rcptSent = false;
+    ivrSend(mine.rcptShare, mine.rcptPl || invPaper(), mine.rcptNo || '', to, function (ok, err, pdf) {
+      mine.rcptSent = !!ok; mine.rcptPdf = !!(ok && pdf);
+      if (ok && mine.rcptId) API.docSent(mine.rcptId).catch(function () {});
+      mine.rcptErr = ok ? '' : (err || 'the mailer did not answer');
+      /* still on this payment's screen: say how it went, keeping whatever he has typed since */
+      if (INV === mine && VIEW.name === 'inv' && document.getElementById('iv_name')) { invRead(); invScreen(); }
     });
   }
 
@@ -764,7 +705,7 @@
     var first = String(INV.name || '').split(' ')[0];
     return (first ? first + ', ' : '') +
       'thank you \u2014 ' + money(INV.paid) + ' received. ' +
-      'Here is your receipt from AIO Pro Chimney: ' + link;
+      'Here is your invoice and receipt from AIO Pro Chimney: ' + link;
   }
 
   function invCharge() {
@@ -1157,6 +1098,7 @@
             det: { parts: '', payer: '', src: 'aio', cashin: '', note: '' } };
     Object.keys(o || {}).forEach(function (k) { CHG[k] = o[k]; });
     chgTicket();
+    chgScope();
     return CHG;
   }
 
@@ -1176,6 +1118,7 @@
     CHG.job = { id: j.id, co: j.source_company || '' };
     CHG.det.src = j.source_company ? 'supplier' : 'aio';
     CHG.srcAuto = true;
+    if (!CHG.what && CHG.kind === 'job') CHG.what = ticketWhat(j.title);
   }
 
   /* From an estimate: a deposit, or all of it. */
@@ -1189,13 +1132,15 @@
   /* From Open jobs: the rest came in, or another part of it. The same closing
      is finished, dated the day it was paid in full, with the deposit as the
      second way he paid. */
-  function openClose(row) {
+  function openClose(row, carry) {
     var total = Number(row.job_total) || 0, dep = Number(row.collected) || 0;
-    chgNew({ kind: 'open', edit: row, cust: row.customer || '', addr: row.address || '',
-             total: total || '', before: dep, beforeWay: payWay(row.method),
-             tipBefore: Number(row.tip) || 0, mode: 'full',
-             det: { parts: Number(row.parts_amount) || '', payer: row.parts_paid_by || '',
-                    src: row.job_source || 'aio', cashin: Number(row.cash_in) || '', note: row.note || '' } });
+    var o = { kind: 'open', edit: row, cust: row.customer || '', addr: row.address || '',
+              total: total || '', before: dep, beforeWay: payWay(row.method),
+              tipBefore: Number(row.tip) || 0, mode: 'full',
+              det: { parts: Number(row.parts_amount) || '', payer: row.parts_paid_by || '',
+                     src: row.job_source || 'aio', cashin: Number(row.cash_in) || '', note: row.note || '' } };
+    Object.keys(carry || {}).forEach(function (k) { if (carry[k] != null && carry[k] !== '') o[k] = carry[k]; });
+    chgNew(o);
     chgShow();
   }
 
@@ -1319,7 +1264,9 @@
     if (job) {
       h += '<div class="card">' +
         '<label class="f" style="margin-top:0"><span>Customer</span><input id="g_cust" type="text" value="' + esc(CHG.cust) + '"></label>' +
-        '<label class="f"><span>Address</span><input id="g_addr" type="text" value="' + esc(CHG.addr) + '"></label></div>';
+        '<label class="f"><span>Address</span><input id="g_addr" type="text" value="' + esc(CHG.addr) + '"></label>' +
+        '<label class="f"><span>What was done \u00b7 it goes on his invoice</span><input id="g_what" type="text" ' +
+          'placeholder="Chimney sweep and inspection" value="' + esc(CHG.what || '') + '"></label></div>';
     } else h += chgWho();
 
     h += '<div class="card">' +
@@ -1485,6 +1432,7 @@
     var x;
     if ((x = v('g_cust')) != null) CHG.cust = x.trim();
     if ((x = v('g_addr')) != null) CHG.addr = x.trim();
+    if ((x = v('g_what')) != null) CHG.what = x.trim();
     if ((x = v('g_total')) != null) CHG.total = x === '' ? '' : r2(x);
     if ((x = v('g_pct')) != null) CHG.pct = x === '' ? '' : Number(x);
     if ((x = v('g_part')) != null) CHG.part = x === '' ? '' : r2(x);
@@ -1807,6 +1755,7 @@
     CHG.det.note = bits.filter(Boolean).join(' | ');
     CHG.step = 'done'; CHG.tapRef = ''; CHG.busy = false; CHG.msg = '';
     chgSave();
+    chgRcptAuto();
     chgShow(); window.scrollTo(0, 0);
   }
 
@@ -1890,63 +1839,308 @@
     chgHome();
   }
 
-  /* His own receipt, on the company letterhead, saved as a document so it
-     has a number and a link and sits on the customer's file. */
-  function chgRcpt() {
-    chgRead();
-    var p = CHG.paid, mine = CHG;
-    if (!CHG.email && !CHG.phone) { alert('Put his email or his mobile in, and the receipt can go to him.'); return; }
-    var total = Number(CHG.total) || 0, left = CHG.mode === 'full' ? 0 : r2(total - (Number(CHG.before) || 0) - p.base);
-    var lines = [{ title: chgItemName(),
-                   detail: left > 0 ? 'Job total ' + money(total) + '\n' + money(left) + ' still to pay' : '',
-                   price: p.base }];
-    if (p.tip > 0) lines.push({ title: 'Tip', detail: 'Thank you', price: p.tip });
-    if (p.fee > 0) lines.push({ title: 'Card processing', detail: '', price: p.fee });
-    var btn = document.querySelector('[data-act="chg-rcpt"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
-    API.saveDoc({
-      id: (CHG.rcpt && CHG.rcpt.id) || '', kind: 'receipt', title: CHG.cust || '',
-      payload: { customer: { name: CHG.cust, address: CHG.addr, phone: CHG.phone, email: CHG.email },
-                 options: lines, paid: p.amount, method: WAY_RCPT[p.way] || 'Cash',
-                 paidOn: today(), by: (state.me && state.me.name) || '' }
-    }).then(function (r) {
-      mine.rcpt = { id: r.id, share: r.share_id, sent: false, err: '' };
-      WORK.rows = null;
-      var src = { name: mine.cust, email: mine.email, paid: p.amount, method: WAY_RCPT[p.way] || '',
-                  items: lines.map(function (l) { return { what: l.title, price: l.price }; }) };
-      rcptAutoSend(r.share_id, src, function () {
-        mine.rcpt.sent = !!src.rcptSent; mine.rcpt.err = src.rcptErr || '';
-        if (CHG === mine && CHG.step === 'done') { chgRead(); chgShow(); }
+  /* ---------- the invoice and the receipt: one paper ----------
+     When money comes in the customer gets one email: what the job is, what
+     it cost, what has been paid and what is left, on the company letterhead,
+     with the same thing attached as a PDF. A deposit starts the paper; the
+     balance finishes that same paper, under the same number. */
+  var MAIL_RE = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
+  function mailOk(s) { return MAIL_RE.test(String(s || '').trim()); }
+  function ivrBase() { return location.origin + location.pathname.replace(/[^/]*$/, ''); }
+
+  /* A ticket's title goes on the invoice only when it reads like words a
+     customer would recognise - never a dispatcher's shorthand with a price. */
+  function ticketWhat(t) {
+    t = String(t || '').trim();
+    if (!t || t.length > 60 || /[$#@]|https?:|\btest\b/i.test(t)) return '';
+    return /^[A-Za-z0-9 ,.&+\/'()-]+$/.test(t) ? t : '';
+  }
+
+  /* The lines of the job, from the estimate behind it. */
+  function ivrLinesOf(d) {
+    var pl = (d && d.payload) || {}, opts = pl.options || [], tax = lnum(pl.tax);
+    var pick = ((d && d.choices) || []).map(Number).filter(function (i) { return !!opts[i]; });
+    if (!pick.length && opts.length === 1) pick = [0];
+    var lines = [];
+    pick.forEach(function (i) {
+      var o = opts[i], sub = 0;
+      var its = (o.items && o.items.length) ? o.items
+        : [{ name: o.title || o.name, desc: o.detail, qty: 1, price: o.price }];
+      its.forEach(function (it) {
+        if (!it || it.opt) return;
+        var q = lnum(it.qty) || 1, p = r2(q * lnum(it.price));
+        var nm = String(it.name || '').trim();
+        if (!nm && !p) return;
+        sub += p;
+        lines.push({ title: (nm || 'The work') + (q !== 1 ? ' × ' + q : ''), detail: String(it.desc || ''), price: p });
       });
-      if (CHG === mine) chgShow();
-    }).catch(function (e) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Send him our receipt'; }
-      alert(e.message);
+      var disc = lnum(o.disc);
+      if (disc > 0) { lines.push({ title: 'Discount', detail: '', price: -r2(disc) }); sub -= disc; }
+      if (tax > 0 && sub > 0) lines.push({ title: 'Tax ' + tax + '%', detail: '', price: r2(sub * tax / 100) });
+    });
+    return lines;
+  }
+
+  /* What the paper needs and nobody should have to type again: the lines of
+     the estimate, the customer's email, and - on an open job - the invoice
+     the deposit already started. Asked for once, the moment the payment
+     begins, so it is there long before the money is. */
+  var SCOPE = { id: '', p: null };
+  function chgScope() {
+    var mine = CHG;
+    if (!mine || mine.scopeAsked || mine.noRcpt) return;
+    mine.scopeAsked = true;
+    function from(d) {
+      if (!d) return;
+      var pl = d.payload || {}, c = pl.customer || {};
+      mine.scope = { title: String(pl.title || '').trim(), lines: ivrLinesOf(d), number: d.number || '' };
+      if (!mine.email && c.email) mine.email = String(c.email).trim();
+      if (!mine.phone && c.phone) mine.phone = String(c.phone).trim();
+      if (!mine.number && d.number && mine.kind === 'est') mine.number = d.number;
+    }
+    var p = null;
+    if (mine.doc) p = API.doc(mine.doc).then(from);
+    else if (mine.kind === 'open' && mine.edit) {
+      var e = mine.edit;
+      var n = function (s) { return String(s || '').split(',')[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); };
+      var same = function (d) {
+        return (n(e.address) && n(d.address) === n(e.address)) ||
+               (!n(e.address) && n(e.customer) && n(d.customer) === n(e.customer));
+      };
+      p = (WORK.rows ? Promise.resolve(WORK.rows) : API.work()).then(function (list) {
+        list = (list || []).filter(same);
+        var rc = list.filter(function (d) { return d.kind === 'receipt'; }).slice(0, 4);
+        var es = list.filter(function (d) {
+          return d.kind === 'estimate' && /signed|booked|closed|sent/.test(String(d.status || ''));
+        })[0];
+        /* the invoice this job's deposit started is the one that names this closing */
+        return rc.reduce(function (q, d) {
+          return q.then(function (hit) {
+            if (hit) return hit;
+            return API.doc(d.id).then(function (full) {
+              return (full && (full.payload || {}).closing === e.id) ? full : null;
+            }).catch(function () { return null; });
+          });
+        }, Promise.resolve(null)).then(function (inv) {
+          if (inv) {
+            var ipl = inv.payload || {}, ic = ipl.customer || {};
+            mine.inv = { id: inv.id, share: inv.share_id, number: inv.number || '', pl: ipl };
+            if (!mine.email && ic.email) mine.email = String(ic.email).trim();
+            if (!mine.phone && ic.phone) mine.phone = String(ic.phone).trim();
+            return null;
+          }
+          return es ? API.doc(es.id).then(from) : null;
+        });
+      });
+    }
+    if (!p) return;
+    p = p.catch(function () {}).then(function () { if (CHG === mine) keepSave(); });
+    SCOPE = { id: mine.newId, p: p };
+  }
+  /* Give what was asked for a moment to arrive, and never longer. */
+  function chgScopeThen(mine, go) {
+    if (!SCOPE.p || SCOPE.id !== mine.newId) { go(); return; }
+    var done = false, once = function () { if (!done) { done = true; go(); } };
+    SCOPE.p.then(once, once);
+    setTimeout(once, 3500);
+  }
+
+  /* The paper, as it is saved. */
+  function chgIvr(C) {
+    C = C || CHG;
+    var p = C.paid, total = Number(C.total) || 0, before = Number(C.before) || 0;
+    var prev = (C.inv && C.inv.pl) || null, sc = C.scope || {};
+    var who = (state.me && state.me.name) || '';
+    var full = C.mode === 'full';
+
+    /* the work */
+    var lines, title, est;
+    if (prev && prev.job && (prev.job.lines || []).length && Math.abs(r2(prev.job.total) - total) < 0.005) {
+      lines = prev.job.lines; title = prev.title || ''; est = prev.estimate || '';
+    } else {
+      title = sc.title || ''; est = C.number || sc.number || '';
+      var sl = sc.lines || [];
+      var sum = r2(sl.reduce(function (s, l) { return s + (Number(l.price) || 0); }, 0));
+      if (sl.length && total > 0 && Math.abs(sum - total) < 0.005) lines = sl;
+      else {
+        var names = sl.filter(function (l) { return l.title && l.price >= 0; }).map(function (l) { return l.title; });
+        var head = String(C.what || '').trim() || title || 'Chimney work';
+        lines = [{ title: head, detail: (names.length > 1 || (names.length === 1 && names[0] !== head)) ? names.join('\n') : '',
+                   price: total > 0 ? total : p.base }];
+      }
+    }
+
+    /* what was paid before this, and this */
+    var pays = (prev && (prev.payments || []).length) ? prev.payments.slice() : [];
+    var known = r2(pays.reduce(function (s, x) { return s + (Number(x.work) || 0); }, 0));
+    if (before > known + 0.005) {
+      pays.push({ on: (C.edit && String(C.edit.day || '').slice(0, 10)) || '',
+                  label: pays.length ? 'Payment' : 'Deposit', method: C.beforeWay || '',
+                  work: r2(before - known), tip: 0, fee: 0, charged: r2(before - known), by: '' });
+    }
+    if (p.amount > 0) {
+      pays.push({ on: today(),
+                  label: full ? (before > 0 ? 'Balance' : 'Payment in full') : (before > 0 ? 'Part payment' : 'Deposit'),
+                  method: WAY_RCPT[p.way] || '', work: p.base, tip: p.tip, fee: p.fee, charged: p.amount,
+                  by: who, ref: p.txn || '' });
+    }
+    var sumOf = function (k) { return r2(pays.reduce(function (s, x) { return s + (Number(x[k]) || 0); }, 0)); };
+    var tips = sumOf('tip'), fees = sumOf('fee'), works = sumOf('work');
+    /* the same figures the way an older reader of this paper expects them */
+    var old = [{ title: 'Paid toward the job', detail: '', price: works }];
+    if (tips > 0) old.push({ title: 'Tip', detail: 'Thank you', price: tips });
+    if (fees > 0) old.push({ title: 'Card processing', detail: '', price: fees });
+    return {
+      v: 2,
+      customer: { name: C.cust, address: C.addr, phone: C.phone, email: C.email },
+      title: title, estimate: est,
+      closing: (C.edit && C.edit.id) || C.newId,
+      job: { lines: lines, total: total > 0 ? total : r2(p.base) },
+      payments: pays,
+      options: old, paid: sumOf('charged'), method: WAY_RCPT[p.way] || 'Cash', paidOn: today(), by: who
+    };
+  }
+
+  /* Hand the paper to the mailer. The PDF is the same paper as a file; if the
+     phone cannot build it in a few seconds the email goes without it - the
+     customer never waits on it. */
+  function ivrSend(share, pl, number, to, done) {
+    var link = rcptLink(share), v = window.IVR.view(pl, number);
+    var body = { action: 'send', v2: true, key: API.key(), id: share, kind: 'receipt', base: ivrBase(), to: to,
+                 subject: window.IVR.subject(v), message: window.IVR.text(v, link) };
+    var gone = false;
+    function post(pdf) {
+      if (gone) return;
+      gone = true;
+      if (pdf) { body.pdf = pdf.b64; body.pdfName = pdf.fn; } else body.noPdf = true;
+      body.html = window.IVR.emailHtml(v, link, { base: ivrBase(), pdf: !!pdf });
+      fetch(MAILER, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { done(!!(j && j.ok), (j && j.ok) ? '' : ((j && j.error) || 'the mailer did not answer'), !!pdf); })
+        .catch(function (e) { done(false, (e && e.message) || 'no signal', false); });
+    }
+    var t = setTimeout(function () { post(null); }, 9000);
+    pdfReady().then(function () {
+      var out = window.AIOPDF.receipt(pl, number);
+      return blobB64(out.blob).then(function (b64) { clearTimeout(t); post({ b64: b64, fn: out.fn }); });
+    }).catch(function () { clearTimeout(t); post(null); });
+  }
+
+  function chgRcptMail(mine) {
+    var R = mine.rcpt, to = String(mine.email || '').trim();
+    if (!R || !R.share || R.sending || !mailOk(to)) return;
+    R.sending = true; R.err = '';
+    ivrSend(R.share, R.pl, R.number, to, function (ok, err, pdf) {
+      R.sending = false; R.sent = !!ok; R.to = ok ? to : ''; R.pdf = !!(ok && pdf);
+      R.err = ok ? '' : (err || 'the mailer did not answer');
+      if (ok && R.id) { API.docSent(R.id).catch(function () {}); WORK.rows = null; }
+      chgRepaint(mine);
     });
   }
+  /* News about the paper changes only its own box on the paid screen. He may
+     be typing the parts or a note right below it, and the screen must not
+     move under his thumbs. Anything else on the glass is left alone. */
+  function chgRepaint(mine) {
+    if (CHG !== mine) return;
+    if (mine.step === 'done' && VIEW.name === 'charge') {
+      var box = document.getElementById('g_rcptbox');
+      if (box) {
+        var em = document.getElementById('g_email'), ph = document.getElementById('g_phone');
+        if (em) mine.email = em.value.trim();
+        if (ph) mine.phone = ph.value.trim();
+        var tmp = document.createElement('div');
+        tmp.innerHTML = chgRcptBlock();
+        var nb = tmp.firstChild;
+        if (nb) box.parentNode.replaceChild(nb, box); else box.parentNode.removeChild(box);
+      } else { chgRead(); chgShow(); return; }
+    }
+    keepSave();
+  }
+
+  /* Write the paper and send it. With his email on file this happens by
+     itself the moment the money is in; without one, the button does it. */
+  function chgRcpt(auto) {
+    if (!CHG) return;
+    if (!auto) chgRead();
+    var mine = CHG, p = mine.paid;
+    if (!p || !(p.amount > 0) || mine.noRcpt || mine.rcptBusy) return;
+    var ok = mailOk(mine.email);
+    if (!auto && !ok && !mine.phone) { alert('Put his email or his mobile in, and the invoice can go to him.'); return; }
+    if (!auto && mine.email && !ok) { alert('That email does not look right. Check it and send again.'); return; }
+    if (mine.rcpt && mine.rcpt.share) {          /* already written: this is "send it" or "send it again" */
+      mine.rcpt.sent = false;
+      chgRcptMail(mine);
+      chgRepaint(mine);
+      return;
+    }
+    mine.rcptBusy = true; mine.rcptErr = '';
+    if (!auto) chgRepaint(mine);
+    chgScopeThen(mine, function () {
+      var pl;
+      try { pl = chgIvr(mine); }
+      catch (e) {
+        mine.rcptBusy = false; mine.rcptErr = 'It could not be written.';
+        chgRepaint(mine);
+        return;
+      }
+      var save = function (id) {
+        return API.saveDoc({ id: id || '', kind: 'receipt', title: mine.cust || '', payload: pl });
+      };
+      var first = (mine.inv && mine.inv.id) || '';
+      save(first).catch(function (e) {
+        /* the paper the deposit started belongs to somebody else's phone: start a new one */
+        if (!first) throw e;
+        return save('');
+      }).then(function (r) {
+        mine.rcptBusy = false;
+        mine.rcpt = { id: r.id, share: r.share_id, number: r.number || (mine.inv && mine.inv.number) || '',
+                      pl: pl, sent: false, sending: false, err: '', to: '' };
+        WORK.rows = null;
+        chgRcptMail(mine);
+        chgRepaint(mine);
+      }).catch(function (e) {
+        mine.rcptBusy = false; mine.rcptErr = (e && e.message) || 'It did not save.';
+        chgRepaint(mine);
+      });
+    });
+  }
+  function chgRcptAuto() {
+    if (CHG && CHG.paid && CHG.paid.amount > 0 && !CHG.noRcpt && !CHG.rcpt && mailOk(CHG.email)) chgRcpt(true);
+  }
+
   function chgRcptBlock() {
     var p = CHG.paid, R = CHG.rcpt;
     if (!(p.amount > 0) || CHG.noRcpt) return '';
-    var h = '<div class="hd">Receipt for the customer</div><div class="card">';
+    var ok = mailOk(CHG.email);
+    var h = '<div id="g_rcptbox"><div class="hd">Invoice &amp; receipt for the customer</div><div class="card">';
     if (R && R.share) {
       var link = rcptLink(R.share), first = String(CHG.cust || '').trim().split(/\s+/)[0];
       var text = (first ? first + ', ' : '') + 'thank you — ' + money(p.amount) +
-                 ' received. Here is your receipt from AIO Pro Chimney: ' + link;
-      var mailOk = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(CHG.email || '').trim());
-      h += '<b>Receipt ready</b><div class="s">' +
-        (R.sent ? 'Emailed to ' + esc(CHG.email) + '.'
+                 ' received. Here is your invoice and receipt from AIO Pro Chimney: ' + link;
+      h += '<b>' + (R.number ? esc(R.number) + ' · ' : '') + (R.sent ? 'sent' : 'ready') + '</b><div class="s" id="g_rcptsay">' +
+        (R.sent ? 'Emailed to ' + esc(R.to || CHG.email) + ' — the invoice and the receipt in one' + (R.pdf ? ', with the PDF.' : '.')
           : (R.err ? 'The email did not go: ' + esc(R.err)
-            : (mailOk ? 'Sending it to ' + esc(CHG.email) + '…' : 'No email on it — text him the link.'))) + '</div>' +
-        '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="' + esc(link) + '">Open the receipt</a></div>' +
-        (CHG.phone ? '<a class="btn" style="margin-top:12px" href="sms:' + esc(tel(CHG.phone)) + '?&body=' +
+            : (R.sending ? 'Sending it to ' + esc(CHG.email) + '…'
+              : 'No email on it yet — put it in below, or text him the link.'))) + '</div>' +
+        '<div style="margin-top:8px"><a class="lnk" target="_blank" rel="noopener" href="' + esc(link) + '">Open it</a></div>';
+      if (!R.sending && !R.sent) {
+        h += '<label class="f"><span>Email</span><input id="g_email" type="email" inputmode="email" value="' + esc(CHG.email || '') + '"></label>' +
+          '<button class="btn" data-act="chg-rcpt" style="margin-top:12px">' + (R.err ? 'Send the email again' : 'Email it to him') + '</button>';
+      }
+      h += (CHG.phone ? '<a class="btn" style="margin-top:12px" href="sms:' + esc(tel(CHG.phone)) + '?&body=' +
           encodeURIComponent(text) + '">Text it to him</a>' : '');
+    } else if (CHG.rcptBusy) {
+      h += '<b>Writing the invoice…</b><div class="s">' +
+        (ok ? 'It goes to ' + esc(CHG.email) + ' by itself.' : 'One moment.') + '</div>';
     } else {
-      h += '<div class="btns2">' +
+      h += (CHG.rcptErr ? '<div class="ainote bad" style="margin:0 0 8px">It was not written: ' + esc(CHG.rcptErr) + '</div>' : '') +
+        '<div class="s" style="margin-bottom:10px">One email: the invoice and the receipt together, with a PDF.</div>' +
+        '<div class="btns2">' +
         '<label class="f" style="margin:0"><span>Email</span><input id="g_email" type="email" inputmode="email" value="' + esc(CHG.email || '') + '"></label>' +
         '<label class="f" style="margin:0"><span>Mobile</span><input id="g_phone" type="tel" inputmode="tel" value="' + esc(CHG.phone || '') + '"></label></div>' +
-        '<button class="btn" data-act="chg-rcpt" style="margin-top:14px">Send him our receipt</button>';
+        '<button class="btn" data-act="chg-rcpt" style="margin-top:14px">Send him the invoice &amp; receipt</button>';
     }
-    return h + '</div>';
+    return h + '</div></div>';
   }
 
   function chgDoneScreen() {
@@ -2009,13 +2203,16 @@
   /* A deposit just taken, and he pays the rest on the spot: the open job is
      picked straight back up. */
   function chgRest() {
-    var o = chgPayload();
+    var o = chgPayload(), was = CHG, R = was.rcpt;
     openClose({ id: o.id, customer: o.customer, address: o.address, job_total: o.job_total, collected: o.collected,
                 method: o.method, day: o.day, status: 'deposit', tip: o.tip, note: o.note,
                 parts_amount: o.parts_amount, parts_paid_by: o.parts_paid_by, job_source: o.job_source, cash_in: o.cash_in,
                 tech_id: o.person_id || (state.me && state.me.person_id) || '',
                 customer_id: o.customer_id || '', job_id: o.job_id || '',
-                pay_rate: o.pay_rate, sub_amount: o.sub_amount || 0 });
+                pay_rate: o.pay_rate, sub_amount: o.sub_amount || 0 },
+              { email: was.email, phone: was.phone, number: was.number, what: was.what, scope: was.scope || null,
+                inv: (R && R.id) ? { id: R.id, share: R.share, number: R.number, pl: R.pl } : null,
+                scopeAsked: !!((R && R.id) || was.scope) });
   }
 
   /* ---------- Square: the card page, opened over this one ----------
@@ -2045,6 +2242,7 @@
       INV.paid = SQ.amount;
       INV.method = 'Card (Square)';
       invScreen();
+      if (mailOk(INV.email) && !INV.rcptShare) invReceipt();
       return;
     }
     SQ.from = null;
@@ -2104,7 +2302,7 @@
     { key: 'inspection', label: 'Inspections & reports',  match: ['inspection', 'report'] }
   ];
   var KIND_NAME = { estimate: 'Estimate', inspection: 'Inspection', report: 'Inspection report',
-                    invoice: 'Invoice', receipt: 'Receipt' };
+                    invoice: 'Invoice', receipt: 'Invoice & receipt' };
 
   /* The day a paper was made, on his own clock. */
   function workDay(s) {
@@ -2171,12 +2369,14 @@
 
   function workFile(d) {
     if (!d.share_id) return '';
-    var page = (d.kind === 'inspection' || d.kind === 'report') ? 'report.html' : 'sign.html';
+    var page = (d.kind === 'inspection' || d.kind === 'report') ? 'report.html'
+             : (d.kind === 'receipt' ? 'receipt.html' : 'sign.html');
     return '<a class="lnk wfile" target="_blank" rel="noopener" href="' + page + '?d=' + esc(d.share_id) + '">Open the file</a>';
   }
 
   function workRow(d) {
     var w = estWhere(d);
+    if (d.kind === 'receipt') w = d.sent_at ? { cls: 'ok', txt: 'sent' } : { cls: 'quiet', txt: 'not sent' };
     var money = (d.total && Number(d.total) > 0) ? estMoney(d.total) : '';
     var st = String(d.status || '');
     if (st === 'booked') w = { cls: 'warn', txt: 'open job' };
@@ -2892,6 +3092,7 @@
       }
       one('jspdf.js').then(function () { return one('pdf.js'); }).then(ok, no);
     });
+    PDF_READY.catch(function () { PDF_READY = null; });
     return PDF_READY;
   }
 
@@ -4950,7 +5151,6 @@
     else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', desc: '', price: '' }); invScreen(); }
     else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
     else if (a === 'iv-charge') invCharge();
-    else if (a === 'iv-issue') invIssue();
     else if (a === 'iv-receipt') invReceipt();
     else if (a === 'iv-how') {
       invRead();
@@ -5155,7 +5355,7 @@
     else if (a === 'est-send') estSave(function (d) { estSendSheet(d); });
     else if (a === 'est-send-doc') estSendSheet(state.sendingDoc);
     else if (a === 'est-email') estSendEmail(state.sendingDoc);
-    else if (a === 'iv-remail') { INV.rcptErr = ''; rcptAutoSend(INV.rcptShare); invScreen(); }
+    else if (a === 'iv-remail') { invRead(); invRcptMail(INV); invScreen(); }
     else if (a === 'iv-fee') { invRead(); FEE.on = !FEE.on; invScreen(); }
     else if (a === 'est-copy') {
       var link = estLink(state.sendingDoc || estDraft);
@@ -5545,11 +5745,13 @@
     PH.thread = null; PH.card = null; PH.compose = false;
     try {
       if (v.name === 'charge' && s.chg) {
-        CHG = s.chg; CHG.busy = false;
+        CHG = s.chg; CHG.busy = false; CHG.rcptBusy = false;
+        if (CHG.rcpt) CHG.rcpt.sending = false;
         /* the page died between the money and the writing down: write it down now */
         if (CHG.step === 'done' && CHG.paid && !CHG.saved) chgSave(); else CHG.saving = false;
         chgShow();
         if (CHG.step === 'wait') chgPoll();
+        if (CHG.step === 'done') chgRcptAuto();
         return true;
       }
       if (v.name === 'thread' && v.arg) { state.tab = 'inbox'; threadScreen(v.arg, s.who || ''); return true; }

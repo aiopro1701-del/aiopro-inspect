@@ -481,5 +481,207 @@
     return { fn: fn, blob: doc.output('blob'), pages: pages };
   }
 
-  global.AIOPDF = { estimate: buildEstimatePdf, money: money, bulletsFrom: bulletsFrom };
+
+  /* The invoice and the receipt as one PDF: the letterhead of his estimates,
+     the work, what has been paid and what is left. It reads its sums from the
+     same place as the email and the page, so the three always agree. */
+  function buildReceiptPdf(pl, number) {
+    if (!global.jspdf || !global.jspdf.jsPDF) throw new Error('the PDF engine did not load');
+    if (!global.IVR) throw new Error('the invoice did not load');
+    var IV = global.IVR, v = IV.view(pl, number);
+    var doc = new global.jspdf.jsPDF({ unit: 'pt', format: 'letter' });
+    var W = CONTENT, y = M, GOOD = [43, 106, 69];
+    var company = BRAND.company;
+
+    function fill(c) { doc.setFillColor(c[0], c[1], c[2]); }
+    function ink(c) { doc.setTextColor(c[0], c[1], c[2]); }
+    function draw(c, w) { doc.setDrawColor(c[0], c[1], c[2]).setLineWidth(w || 0.5); }
+    function ens(h) { if (y + h > PH - 52) { doc.addPage(); y = M + 6; } }
+    function centered(txt, yy, size, color, bold, space) {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size); ink(color);
+      var w = doc.getTextWidth(txt) + (space || 0) * Math.max(0, txt.length - 1);
+      doc.text(txt, (PW - w) / 2, yy, space ? { charSpace: space } : undefined);
+      return w;
+    }
+    function sec(title, keep, x, w) {
+      if (x == null) { ens(46 + (keep || 0)); y += 18; }
+      x = x == null ? M : x; w = w == null ? W : w;
+      doc.setFont('helvetica', 'bold').setFontSize(11); ink(INK);
+      doc.text(title.toUpperCase(), x, y, { charSpace: 1.1 });
+      draw(RUST, 1.2); doc.line(x, y + 6, x + w, y + 6);
+      if (x === M && w === W) y += 16;
+    }
+    /* the standard fonts of a PDF know Latin only: anything else would print
+       as noise, so it is dropped rather than shown wrong */
+    function safe(s) {
+      return String(s == null ? '' : s).replace(/−/g, '-').replace(/[‘’]/g, "'")
+        .replace(/[“”]/g, '"').replace(/[^\x09\x0a\x20-\x7e -ÿ–—•…]/g, '');
+    }
+
+    /* Letterhead - the one on the estimate */
+    y += 14; imgFit(doc, LOGO, (PW - 46) / 2, y, 46, 46, 'FAST', { top: true }); y += 52;
+    y += 18; centered(company.toUpperCase(), y, 22, RUST, true, 3.2); y += 15;
+    doc.setFont('helvetica', 'italic').setFontSize(9); ink(MUTED);
+    doc.text(BRAND.legal, (PW - doc.getTextWidth(BRAND.legal)) / 2, y); y += 13;
+    centered([BRAND.address, IV.CO.phone, BRAND.email, BRAND.web].join('  ·  '), y, 8.2, MUTED, false); y += 11;
+    centered(BRAND.creds, y, 7.8, RUST, true); y += 9;
+    draw(RUST, 1.6); doc.line(M, y, PW - M, y); y += 26;
+
+    /* What it is and where it stands */
+    centered('INVOICE & RECEIPT', y, 16, INK, true, 1.6); y += 15;
+    var under = [v.number ? 'No. ' + v.number : '', IV.day(v.date)].filter(Boolean).join('  ·  ');
+    if (under) { centered(safe(under), y, 9.5, MUTED, false); y += 12; }
+    var sc = v.full ? GOOD : RUST;
+    var st = v.status + (v.full ? '' : '  ·  BALANCE ' + IV.money(v.balance));
+    draw(sc, 1.3); doc.roundedRect(M, y, W, 24, 5, 5, 'S');
+    doc.setFont('helvetica', 'bold').setFontSize(10.5);
+    var sw = doc.getTextWidth(st) + 1.6 * Math.max(0, st.length - 1), sx = (PW - sw) / 2 + (v.full ? 8 : 0);
+    if (v.full) {
+      /* a tick, drawn - the font has none */
+      draw(GOOD, 1.6);
+      doc.line(sx - 18, y + 12.5, sx - 14.5, y + 16); doc.line(sx - 14.5, y + 16, sx - 8, y + 8.5);
+    }
+    ink(sc); doc.text(st, sx, y + 16, { charSpace: 1.6 });
+    y += 24 + 12;
+
+    /* Who and what */
+    var cu = v.customer;
+    var grid = [
+      ['BILLED TO', cu.name, 'INVOICE NO.', v.number],
+      ['PHONE', cu.phone, 'DATE', IV.day(v.date)],
+      ['EMAIL', cu.email, 'ESTIMATE NO.', v.estimate],
+      ['PROPERTY', cu.address, 'RECEIVED BY', v.by]
+    ].filter(function (r) { return String(r[1] || '').trim() || String(r[3] || '').trim(); });
+    var cw = [78, 186, 92, W - 78 - 186 - 92];
+    grid.forEach(function (row) {
+      doc.setFont('helvetica', 'normal').setFontSize(10);
+      var l1 = doc.splitTextToSize(safe(row[1]) || ' ', cw[1] - 12), l3 = doc.splitTextToSize(safe(row[3]) || ' ', cw[3] - 12);
+      var h = Math.max(l1.length, l3.length, 1) * 12.5 + 9.5, x = M;
+      [0, 1, 2, 3].forEach(function (c) {
+        if (c % 2 === 0) { fill(SAND); doc.rect(x, y, cw[c], h, 'F'); }
+        draw(RULE, 0.5); doc.rect(x, y, cw[c], h, 'S');
+        if (c % 2 === 0) {
+          doc.setFont('helvetica', 'bold').setFontSize(7.8); ink(MUTED);
+          doc.text(String(row[c]), x + 6, y + 13.5);
+        } else {
+          doc.setFont('helvetica', 'normal').setFontSize(10); ink(INK);
+          doc.text(c === 1 ? l1 : l3, x + 6, y + 13.5);
+        }
+        x += cw[c];
+      });
+      y += h;
+    });
+    y += 4;
+
+    /* The work */
+    var nw = 28, prw = 110, cwid = W - nw - prw;
+    sec('The work', 70);
+    fill(RUST); doc.rect(M, y, W, 18, 'F');
+    doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold').setFontSize(7.8);
+    doc.text('DESCRIPTION', M + 8, y + 12);
+    doc.text('AMOUNT', PW - M - 8, y + 12, { align: 'right' });
+    y += 18;
+    v.lines.forEach(function (l, i) {
+      doc.setFont('helvetica', 'bold').setFontSize(10.5);
+      var nl = doc.splitTextToSize(safe(l.title), cwid - 16);
+      doc.setFont('helvetica', 'normal').setFontSize(8.8);
+      var bl = [];
+      l.bullets.forEach(function (b) {
+        doc.splitTextToSize('·  ' + safe(b), cwid - 16).forEach(function (ln, k) { bl.push(k ? '    ' + ln : ln); });
+      });
+      if (bl.length > 40) bl = bl.slice(0, 39).concat(['    …']);
+      var h = 10 + nl.length * 12.5 + bl.length * 11 + (bl.length ? 5 : 1);
+      if (y + h > PH - 52) { doc.addPage(); y = M + 6; }
+      fill(CREAM); doc.rect(M, y, W, h, 'F'); draw(RULE, 0.5);
+      doc.rect(M, y, nw, h, 'S'); doc.rect(M + nw, y, cwid, h, 'S'); doc.rect(M + nw + cwid, y, prw, h, 'S');
+      doc.setFont('helvetica', 'bold').setFontSize(11); ink(RUST);
+      doc.text(String(i + 1), M + nw / 2, y + h / 2 + 4, { align: 'center' });
+      doc.setFont('helvetica', 'bold').setFontSize(10.5); ink(INK);
+      doc.text(nl, M + nw + 8, y + 14, { lineHeightFactor: 1.19 });
+      if (bl.length) {
+        doc.setFont('helvetica', 'normal').setFontSize(8.8); ink(MUTED);
+        doc.text(bl, M + nw + 8, y + 14 + nl.length * 12.5, { lineHeightFactor: 1.25 });
+      }
+      doc.setFont('helvetica', 'bold').setFontSize(10.5); ink(INK);
+      doc.text(l.price ? IV.money(l.price) : 'Included', PW - M - 8, y + h / 2 + 4, { align: 'right' });
+      y += h;
+    });
+    ens(22); fill(SAND); doc.rect(M, y, W, 20, 'F'); draw(RULE, 0.5); doc.rect(M, y, W, 20, 'S');
+    doc.setFont('helvetica', 'bold').setFontSize(10.5); ink(INK);
+    doc.text('Job total', M + W - prw - 8, y + 14, { align: 'right' });
+    doc.text(IV.money(v.jobTotal), PW - M - 8, y + 14, { align: 'right' });
+    y += 20;
+
+    /* a row of a small table, anywhere on the page */
+    function line(x, w, yy, label, val, o) {
+      o = o || {};
+      var aw = Math.min(prw, Math.max(74, w * 0.3));
+      draw(RULE, 0.5);
+      doc.rect(x, yy, w - aw, 18, 'S'); doc.rect(x + w - aw, yy, aw, 18, 'S');
+      doc.setFont('helvetica', o.bold ? 'bold' : 'normal').setFontSize(o.bold ? 10 : 9.5); ink(INK);
+      doc.text(doc.splitTextToSize(safe(label), w - aw - 14)[0], x + 7, yy + 12.3);
+      if (o.rust) ink(RUST);
+      doc.setFont('helvetica', 'bold');
+      doc.text(val, x + w - 7, yy + 12.3, { align: 'right' });
+    }
+    function balance(x, w, yy) {
+      fill(RUST); doc.rect(x, yy, w, 24, 'F');
+      doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold').setFontSize(w < 300 ? 8.6 : 10.5);
+      doc.text(v.full ? 'BALANCE DUE' : 'BALANCE DUE ON COMPLETION', x + 9, yy + 15.5, { charSpace: w < 300 ? 0.4 : 0.8 });
+      doc.setFontSize(13); doc.text(IV.money(v.balance), x + w - 9, yy + 16.5, { align: 'right' });
+    }
+
+    var payTitle = v.payments.length > 1 ? 'Payments received' : 'Payment received';
+    var hL = 16 + v.payments.length * 18 + 4 + 24;
+    if (v.extras) {
+      /* what has been paid on the left; what this payment was made of on the right */
+      var lp = v.last, gap = 16, cwL = (W - gap) / 2, xR = M + cwL + gap;
+      var rowsR = 2 + (lp.tip > 0 ? 1 : 0) + (lp.fee > 0 ? 1 : 0), hR = 16 + rowsR * 18;
+      ens(18 + Math.max(hL, hR) + 6); y += 18;
+      var y0 = y;
+      sec(payTitle, 0, M, cwL); var yl = y0 + 16;
+      v.payments.forEach(function (p) { line(M, cwL, yl, IV.payLine(p), IV.money(p.work)); yl += 18; });
+      yl += 4; balance(M, cwL, yl); yl += 24;
+      sec('This payment', 0, xR, cwL); var yr = y0 + 16;
+      line(xR, cwL, yr, 'Toward the job', IV.money(lp.work)); yr += 18;
+      if (lp.tip > 0) { line(xR, cwL, yr, 'Tip — thank you', IV.money(lp.tip)); yr += 18; }
+      if (lp.fee > 0) { line(xR, cwL, yr, 'Card processing fee', IV.money(lp.fee)); yr += 18; }
+      line(xR, cwL, yr, IV.chargedLabel(lp), IV.money(lp.charged), { bold: true, rust: true }); yr += 18;
+      y = Math.max(yl, yr);
+    } else {
+      sec(payTitle, hL - 16);
+      v.payments.forEach(function (p) { ens(20); line(M, W, y, IV.payLine(p), IV.money(p.work)); y += 18; });
+      ens(30); y += 4; balance(M, W, y); y += 24;
+    }
+
+    /* The close */
+    ens(96); y += 20;
+    doc.setFont('helvetica', 'normal').setFontSize(9); ink(MUTED);
+    doc.splitTextToSize((v.full
+      ? 'Please keep this for your records. Any warranty on the work runs from the date above.'
+      : 'Please keep this for your records. We will send the updated invoice when the balance is paid.') +
+      ' Any question at all, call or text ' + IV.CO.phone.replace(/ /g, ' ') + '.', W).forEach(function (ln) {
+        doc.text(ln, M, y); y += 12;
+      });
+    y += 6; draw(RUST, 1); doc.line(M, y, PW - M, y); y += 17;
+    doc.setFont('helvetica', 'normal').setFontSize(10); ink(INK);
+    doc.text('Respectfully,', M, y); y += 16;
+    doc.setFont('helvetica', 'bold').setFontSize(12.5); doc.text(BRAND.owner, M, y); y += 13;
+    doc.setFont('helvetica', 'normal').setFontSize(8.8); ink(MUTED);
+    doc.text('Owner · ' + BRAND.legal + ' (' + company + ')', M, y);
+
+    var pages = doc.getNumberOfPages();
+    for (var pg = 1; pg <= pages; pg++) {
+      doc.setPage(pg);
+      doc.setFont('helvetica', 'normal').setFontSize(7.5); ink(MUTED);
+      doc.text(company + '  ·  Invoice & receipt ' + safe(v.number) + '  ·  Page ' + pg + ' of ' + pages,
+               PW / 2, PH - 24, { align: 'center' });
+    }
+    var first = String(cu.name || 'Customer').trim().split(/\s+/)[0].replace(/[^\w-]+/g, '') || 'Customer';
+    var fn = company.replace(/[^\w]+/g, '-') + '-Invoice-' + first +
+             (v.number ? '-' + String(v.number).replace(/[^\w-]+/g, '') : '') + '.pdf';
+    return { fn: fn, blob: doc.output('blob'), pages: pages, view: v };
+  }
+
+  global.AIOPDF = { estimate: buildEstimatePdf, receipt: buildReceiptPdf, money: money, bulletsFrom: bulletsFrom };
 })(window);
