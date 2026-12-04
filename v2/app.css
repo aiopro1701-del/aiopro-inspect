@@ -652,3 +652,17 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 
 /* the colour the paid tick and the "good" notes were always meant to have */
 :root{--good:var(--green)}
+
+/* ---------- the items of a payment, the question after an inspection, the AI pass ---------- */
+.opt-edit .gi_desc{width:100%;margin:8px 0 2px;padding:10px 12px;border:1px solid var(--line);
+  border-radius:10px;background:var(--card);color:var(--ink);font:15px/1.45 inherit;resize:vertical}
+.opt-edit .gi_desc:focus{outline:none;border-color:var(--gold)}
+.gi_row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px}
+.gi_row input{width:100%}
+.chg-bare{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:center;align-items:center;
+  margin:18px 4px 0;font-size:14px;color:var(--muted)}
+.chg-bill .ln span{min-width:0;overflow-wrap:anywhere}
+.chg-bill .ln.sub{border-top:1px solid var(--line);margin-top:6px;padding-top:12px;font-weight:700}
+.sheet-in.tidyin{flex:0 0 auto}
+.sheet-in.tidyin .card{margin-bottom:12px}
+#e_tidy{margin-bottom:12px}

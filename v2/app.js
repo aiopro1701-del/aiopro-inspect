@@ -429,9 +429,11 @@
     API.catalog().then(function (rows) {
       CAT.loading = false; CAT.rows = rows || [];
       if (INV && INV.sugFor != null) invSug(INV.sugFor);
+      if (CHG && GI.sugFor != null) chgSug(GI.sugFor);
     }).catch(function () {
       CAT.loading = false; CAT.err = true;
       if (INV && INV.sugFor != null) invSug(INV.sugFor);
+      if (CHG && GI.sugFor != null) chgSug(GI.sugFor);
     });
   }
 
@@ -1097,6 +1099,7 @@
             step: 'amount', msg: '', busy: false, newId: newId(),
             det: { parts: '', payer: '', src: 'aio', cashin: '', note: '' } };
     Object.keys(o || {}).forEach(function (k) { CHG[k] = o[k]; });
+    GI.sugFor = null; GI.list = []; GI.note = null; GI.undo = null;
     chgTicket();
     chgScope();
     return CHG;
@@ -1147,7 +1150,9 @@
   /* A job closed on the spot, with no paper behind it. */
   function closingForm(o) {
     o = o || {};
-    chgNew({ kind: 'job', cust: o.cust || '', addr: o.addr || '', phone: o.phone || '', email: o.email || '' });
+    chgNew({ kind: 'job', cust: o.cust || '', addr: o.addr || '', phone: o.phone || '', email: o.email || '',
+             items: [chgItemBlank()], step: 'items', bareOk: true });
+    chgItemsFirst();
     chgShow();
   }
 
@@ -1186,7 +1191,7 @@
 
   function chgSeq() {
     if (!(chgBase() > 0) && CHG.mode === 'full' && Number(CHG.before) > 0) return ['amount', 'review'];
-    var q = ['amount'];
+    var q = chgItemized() ? ['items', 'amount'] : ['amount'];
     if (CHG.mode === 'full' || chgTip() > 0 || CHG.step === 'tip') q.push('tip');
     q.push('pay', 'review');
     return q;
@@ -1197,7 +1202,7 @@
     var before = Number(CHG.before) > 0, est = CHG.number ? 'estimate ' + CHG.number : '';
     if (CHG.mode === 'part') return (before ? 'Part payment' : 'Deposit') + (est ? ' — ' + est : '');
     if (before) return 'Balance' + (est ? ' — ' + est : '');
-    return est ? 'Estimate ' + CHG.number : 'Chimney work';
+    return est ? 'Estimate ' + CHG.number : ((chgItemized() && chgItemsName()) || 'Chimney work');
   }
   function chgLabel() {
     var before = Number(CHG.before) > 0;
@@ -1214,16 +1219,377 @@
     return L;
   }
 
+  /* ----- what he is paying for -----
+     A payment with no estimate behind it begins with the items: each line is
+     one piece of work, picked from the price list or written in, with its
+     price. They become the lines of his invoice, and their sum is the job.
+     Then the amount, the tip, how he pays with the card fee, and one screen
+     to check it - always in that order. */
+  var GI = { sugFor: null, list: [], busy: [], note: null, undo: null };
+
+  function chgItemBlank() { return { what: '', desc: '', price: '' }; }
+  function chgItemized() { return !!(CHG && CHG.kind === 'job' && Array.isArray(CHG.items)); }
+  function chgItemsLive(C) {
+    return (((C || CHG) || {}).items || []).filter(function (i) {
+      return i && (String(i.what || '').trim() || Number(i.price));
+    });
+  }
+  function chgItemsSum() {
+    return r2(((CHG || {}).items || []).reduce(function (s, i) { return s + (Number(i && i.price) || 0); }, 0));
+  }
+  /* the job is worth what its lines add up to */
+  function chgItemsSync() {
+    if (!chgItemized()) return;
+    var t = chgItemsSum();
+    CHG.total = t > 0 ? t : '';
+  }
+  /* what the lines are called in one breath - on Square's page and on a short note */
+  function chgItemsName() {
+    var n = chgItemsLive().map(function (i) { return String(i.what || '').trim(); }).filter(Boolean);
+    if (!n.length) return '';
+    var s = n[0] + (n.length > 1 ? ' + ' + (n.length - 1) + ' more' : '');
+    return s.length > 90 ? s.slice(0, 89) + '…' : s;
+  }
+  function chgItemsRead() {
+    if (!CHG || !Array.isArray(CHG.items)) return;
+    function each(cls, fn) {
+      [].forEach.call(document.querySelectorAll('.' + cls), function (e) {
+        var it = CHG.items[Number(e.getAttribute('data-i'))];
+        if (it) fn(it, e.value);
+      });
+    }
+    each('gi_what', function (it, v) { it.what = v; });
+    each('gi_price', function (it, v) { it.price = v; });
+    each('gi_desc', function (it, v) { it.desc = v; });
+  }
+  function chgIsNew(it) {
+    return !!(it && !it.auto && String(it.what || '').trim() && !it.cat && CAT.rows && !catFind(it.what));
+  }
+  function chgCheckItems() {
+    if (!CHG.cust && !CHG.addr) return 'Put a name or an address on it.';
+    var live = chgItemsLive();
+    if (!live.length) return 'Put in what he is paying for, and the price.';
+    for (var i = 0; i < live.length; i++) {
+      if (!String(live[i].what || '').trim()) return 'Say what the ' + money(live[i].price) + ' is for.';
+    }
+    if (!(chgItemsSum() > 0)) return 'Put the price in.';
+    return '';
+  }
+
+  /* The price list, under the box he is typing in. It narrows as he types;
+     one tap fills the line. */
+  function chgSug(i) {
+    [].forEach.call(document.querySelectorAll('.gi_sug'), function (b) {
+      if (b.id !== 'g_isug' + i || GI.sugFor !== i) b.innerHTML = '';
+    });
+    var box = document.getElementById('g_isug' + i);
+    if (!box || !CHG || GI.sugFor !== i) return;
+    if (!CAT.rows) {
+      box.innerHTML = '<div class="ainote' + (CAT.err ? ' bad' : '') + '">' +
+        (CAT.err ? 'The price list did not load. Check the signal and tap the box again.'
+                 : 'Loading the price list…') + '</div>';
+      catNeed();
+      return;
+    }
+    var inp = document.querySelector('.gi_what[data-i="' + i + '"]');
+    var q = String(inp ? inp.value : '').trim().toLowerCase();
+    var words = q.split(/\s+/).filter(Boolean);
+    var list = CAT.rows.filter(function (r) {
+      var hay = (String(r.name || '') + ' ' + String(r.descr || '')).toLowerCase();
+      return words.every(function (w) { return hay.indexOf(w) >= 0; });
+    });
+    if (q) {
+      /* a match in the name beats a match in the small print */
+      var inName = list.filter(function (r) { return String(r.name || '').toLowerCase().indexOf(q) >= 0; });
+      list = inName.concat(list.filter(function (r) { return inName.indexOf(r) < 0; }));
+    }
+    GI.list = list;
+    var h = '';
+    if (list.length) {
+      h += '<div style="max-height:270px;overflow-y:auto;-webkit-overflow-scrolling:touch;' +
+        'border:1px solid var(--line);border-radius:12px;margin:8px 0 2px;background:var(--card)">';
+      list.forEach(function (r, n) {
+        h += '<button type="button" data-act="chg-it-sug" data-i="' + i + '" data-n="' + n + '" ' +
+          'style="display:flex;width:100%;gap:12px;justify-content:space-between;align-items:center;' +
+          'text-align:left;padding:12px;border:0;border-bottom:1px solid var(--line);' +
+          'background:transparent;color:var(--ink);font:inherit;font-size:15px">' +
+          '<span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+            esc(r.name) + '</span>' +
+          '<b style="white-space:nowrap">' + estMoney(r.price) + '</b></button>';
+      });
+      h += '</div>';
+    } else {
+      h += '<div class="ainote">Nothing on the price list like that yet.</div>';
+    }
+    if (q && !catFind(q)) {
+      h += '<div class="btns2" style="margin-top:8px">' +
+        '<button class="btn" data-act="chg-it-ai" data-i="' + i + '">Write it nicely with AI</button>' +
+        '<button class="btn quiet" data-act="chg-it-keep" data-i="' + i + '">Add it as I wrote it</button>' +
+        '</div>' +
+        '<div class="ainote">A new item joins the price list when he pays.</div>';
+    } else {
+      h += '<button class="lnk" data-act="chg-it-keep" data-i="' + i + '">Hide the list</button>';
+    }
+    box.innerHTML = h;
+  }
+
+  function chgItemAi(i) {
+    chgRead();
+    var it = CHG.items[i], mine = CHG;
+    if (!it || GI.busy.indexOf(it) >= 0) return;
+    GI.sugFor = null;
+    var raw = [it.what, it.desc].filter(function (x) { return String(x || '').trim(); }).join('. ').trim();
+    if (raw.length < 4) { it.aiErr = 'Write a few words about the work first.'; chgShow(); return; }
+    GI.busy.push(it); it.aiErr = '';
+    chgShow();
+    var known = (CAT.rows || []).slice(0, 25).map(function (r) { return r.name; }).join('; ');
+    var here = function () {
+      return CHG === mine && mine.step === 'items' && VIEW.name === 'charge' &&
+             mine.items.indexOf(it) >= 0 && !!document.getElementById('g_itotal');
+    };
+    var done = function () {
+      var k = GI.busy.indexOf(it); if (k >= 0) GI.busy.splice(k, 1);
+      if (here()) chgShow();              /* only redraw if he is still looking at these items */
+    };
+    API.ai('item', raw, { known: known }).then(function (r) {
+      if (!r || !r.name) throw new Error('nothing came back');
+      if (here()) chgRead();              /* whatever he typed meanwhile */
+      it.raw = { what: it.what || '', desc: it.desc || '' };
+      it.what = r.name; it.desc = r.desc || it.desc || '';
+      it.cat = false; it.auto = false; it.ok = true;
+      done();
+    }).catch(function (e) {
+      it.aiErr = aiWhy(e);
+      done();
+    });
+  }
+
+  /* ----- the lines of the invoice, put in order by the AI -----
+     A line picked from the price list is already written the house way. A
+     line he wrote by hand goes through the AI once, before he moves on: its
+     name and what it covers, never its price. He sees what changed, and one
+     tap puts his own words back. */
+  function chgItemsRaw() {
+    return chgItemsLive().filter(function (i) {
+      return !i.ok && (String(i.what || '').trim() || String(i.desc || '').trim());
+    });
+  }
+  function chgItemsApply(raw, r) {
+    if (!Array.isArray(r) || r.length !== raw.length) return null;
+    var known = tidyKnown(JSON.stringify(raw.map(function (i) { return [i.what, i.desc]; })));
+    var count = { kept: 0 }, n = 0, undo = [];
+    raw.forEach(function (it, k) {
+      var ri = r[k] || {}, was = { it: it, what: String(it.what || ''), desc: String(it.desc || '') }, hit = false, t;
+      if (was.what.trim()) {
+        t = tidyTakeName(ri.name, was.what, known, count);
+        if (t !== was.what) { it.what = t; hit = true; }
+      }
+      if (was.desc.trim()) {              /* what he wrote is tidied; nothing is written for him on an invoice */
+        t = tidyTake(ri.desc, was.desc, tidyLines, 0, known, count);
+        if (t !== was.desc) { it.desc = t; hit = true; }
+      }
+      if (hit) { n++; undo.push(was); }
+    });
+    return { n: n, kept: count.kept, undo: undo };
+  }
+  function chgItemsTidy() {
+    var mine = CHG, raw = chgItemsRaw();
+    var words = { items: raw.map(function (i) { return { name: String(i.what || ''), desc: String(i.desc || '') }; }) };
+    var still = function () { return CHG === mine && mine.step === 'items' && VIEW.name === 'charge'; };
+    tidyAsk('invoice', words, 'the lines of the invoice', 'Skip it',
+            function () { if (still()) { mine.tidyPass = true; chgNext(); } },
+            function (err, r) {
+      if (!still()) return;
+      var res = err ? null : chgItemsApply(raw, r && r.items);
+      if (!res) {
+        mine.tidyPass = true;
+        GI.note = { bad: true, text: 'The AI could not tidy the wording: ' + (err ? aiWhy(err) : 'its answer did not fit these lines.'),
+                    more: 'Press Continue to go on with it as it is.' };
+        chgShow(); window.scrollTo(0, 0);
+        return;
+      }
+      raw.forEach(function (i) { i.ok = true; });
+      if (!res.n) { chgNext(); return; }
+      GI.undo = res.undo;
+      GI.note = { done: true, changed: [res.n === 1 ? '1 line' : res.n + ' lines'], kept: res.kept };
+      chgItemsSync(); chgShow(); window.scrollTo(0, 0);
+    });
+  }
+  function chgItemsUndo() {
+    (GI.undo || []).forEach(function (u) {
+      if (CHG && CHG.items && CHG.items.indexOf(u.it) >= 0) { u.it.what = u.what; u.it.desc = u.desc; u.it.ok = true; }
+    });
+    GI.undo = null;
+    GI.note = { text: 'Your own words are back.' };
+    chgShow(); window.scrollTo(0, 0);
+  }
+
+  /* Anything he wrote by hand joins the price list the moment the customer
+     pays. A line that is already on the list is only counted as used: a price
+     he bent for one customer must not become the list price. A line the app
+     filled in for him, and he never touched, is not taught to the list. */
+  function chgLearn() {
+    if (!CHG || !Array.isArray(CHG.items)) return;
+    CHG.items.forEach(function (it) {
+      var n = String((it && it.what) || '').trim();
+      if (!n || it.cat) return;
+      var known = catFind(n);
+      if (it.auto && !known) return;
+      it.cat = true;
+      API.catalogPut(n, known ? '' : (it.desc || ''), known ? 0 : (Number(it.price) || 0))
+        .then(function () { if (!known) CAT.rows = null; })
+        .catch(function () { it.cat = false; });
+    });
+  }
+
+  function chgItemCard(it, i) {
+    var busy = GI.busy.indexOf(it) >= 0;
+    return '<div class="card opt-edit"><div class="gi_row">' +
+      '<label class="f" style="margin:0"><span>Work</span>' +
+        '<input class="gi_what" id="g_iw' + i + '" data-i="' + i + '" type="text" autocomplete="off" ' +
+          'placeholder="Type it, or pick from the list" value="' + esc(it.what || '') + '"></label>' +
+      '<label class="f" style="margin:0"><span>Price</span>' +
+        '<input class="gi_price" id="g_ip' + i + '" data-i="' + i + '" type="number" inputmode="decimal" step="0.01" ' +
+          'placeholder="0.00" value="' + esc(it.price === 0 || it.price ? it.price : '') + '"></label>' +
+      '</div>' +
+      '<div class="gi_sug" id="g_isug' + i + '"></div>' +
+      '<textarea class="gi_desc" id="g_id' + i + '" data-i="' + i + '" rows="2" ' +
+        'placeholder="What it covers — one line each, they print as bullets.">' +
+        esc(it.desc || '') + '</textarea>' +
+      '<div style="display:flex;gap:18px;flex-wrap:wrap;margin:6px 0 2px">' +
+        '<button class="lnk" data-act="chg-it-ai" data-i="' + i + '"' + (busy ? ' disabled' : '') + '>' +
+          (busy ? 'Writing…' : 'Write it nicely with AI') + '</button>' +
+        (it.raw ? '<button class="lnk" data-act="chg-it-undo" data-i="' + i + '">Put my words back</button>' : '') +
+        (CHG.items.length > 1 ? '<button class="lnk danger" data-act="chg-it-del" data-i="' + i + '">Remove</button>' : '') +
+      '</div>' +
+      (it.aiErr ? '<div class="ainote bad">' + esc(it.aiErr) + '</div>' : '') +
+      (chgIsNew(it) ? '<div class="ainote">New item. It joins the price list when he pays, so nobody writes it twice.</div>' : '') +
+      '</div>';
+  }
+
+  function chgItemsScreen() {
+    catNeed();
+    if (!CHG.items.length) CHG.items.push(chgItemBlank());
+    var note = GI.note;
+    GI.note = null;
+    var h = chgTop() + tidyNoteHtml(note, 'chg-it-back', 'Read it through, then press Continue.') +
+      '<div class="card">' +
+        '<label class="f" style="margin-top:0"><span>Customer</span><input id="g_cust" type="text" value="' + esc(CHG.cust) + '"></label>' +
+        '<label class="f"><span>Address</span><input id="g_addr" type="text" value="' + esc(CHG.addr) + '"></label>' +
+      '</div>' +
+      '<div class="hd">What he is paying for</div>';
+    CHG.items.forEach(function (it, i) { h += chgItemCard(it, i); });
+    h += '<div class="btns2">' +
+        '<button class="btn" data-act="chg-it-list">The whole price list</button>' +
+        '<button class="btn quiet" data-act="chg-it-add">Add another line</button></div>' +
+      '<div class="esttotal"><span>Total</span><b id="g_itotal">' + money(chgItemsSum()) + '</b></div>' +
+      chgMsg() +
+      '<div class="actions"><button class="btn primary" data-act="chg-next">Continue</button>' +
+      '<button class="btn ghost" data-act="back">Cancel</button></div>';
+    if (CHG.bareOk) {
+      h += '<div class="chg-bare"><span>Nothing to take on this job?</span>' +
+        '<button class="lnk" data-act="chg-bare" data-m="zero">Nothing was collected</button>' +
+        '<button class="lnk" data-act="chg-bare" data-m="cancelled">The job was cancelled</button></div>';
+    }
+    show(h);
+  }
+
+  /* every tap on the items screen */
+  function chgItemsAct(a, act) {
+    if (!chgItemized()) return;
+    if (a === 'chg-it-back') { chgItemsUndo(); return; }
+    var i = Number(act.getAttribute('data-i'));
+    chgRead(); CHG.msg = '';
+    if (a === 'chg-it-add') { GI.sugFor = null; CHG.items.push(chgItemBlank()); chgShow(); }
+    else if (a === 'chg-it-del') {
+      GI.sugFor = null;
+      CHG.items.splice(i, 1);
+      if (!CHG.items.length) CHG.items.push(chgItemBlank());
+      chgItemsSync(); chgShow();
+    }
+    else if (a === 'chg-it-list') { GI.sugFor = null; pickSheet(0, 'chg'); }
+    else if (a === 'chg-it-sug') {
+      var r = (GI.list || [])[Number(act.getAttribute('data-n'))];
+      if (r && CHG.items[i]) {
+        CHG.items[i] = { what: r.name, desc: r.descr || '', price: r.price, cat: true, ok: true };
+        API.catalogPut(r.name, '', 0).catch(function () {});   /* counts the use, changes nothing */
+      }
+      GI.sugFor = null; chgItemsSync(); chgShow();
+    }
+    else if (a === 'chg-it-keep') {
+      GI.sugFor = null; chgShow();
+      var pe = document.getElementById('g_ip' + i);
+      if (pe && !pe.value) pe.focus();
+    }
+    else if (a === 'chg-it-ai') chgItemAi(i);
+    else if (a === 'chg-it-undo') {
+      var it = CHG.items[i];
+      if (it && it.raw) { it.what = it.raw.what; it.desc = it.raw.desc; it.raw = null; it.ok = true; }
+      chgShow();
+    }
+    else if (a === 'chg-bare') {
+      if (!CHG.cust && !CHG.addr) { CHG.msg = 'Put a name or an address on it.'; chgShow(); return; }
+      GI.sugFor = null;
+      CHG.mode = act.getAttribute('data-m') === 'cancelled' ? 'cancelled' : 'zero';
+      CHG.step = 'amount'; chgShow(); window.scrollTo(0, 0);
+    }
+  }
+
+  /* The list opens under the Work box he is in, and closes when he moves on. */
+  document.addEventListener('focusin', function (ev) {
+    var el = ev.target;
+    if (!CHG || !el || !el.closest || CHG.step !== 'items' || !chgItemized()) return;
+    if (/\bgi_what\b/.test(el.className || '')) {
+      GI.sugFor = Number(el.getAttribute('data-i'));
+      chgSug(GI.sugFor);
+    } else if (GI.sugFor != null && !el.closest('.gi_sug')) {
+      GI.sugFor = null;
+      chgSug(-1);
+    }
+  });
+  /* A line he types into is his own writing again: it is not a price-list
+     line any more, and it has not been through the AI. */
+  document.addEventListener('input', function (ev) {
+    var el = ev.target, cls = String((el && el.className) || '');
+    if (!CHG || !el || !/\bgi_(what|desc)\b/.test(cls) || !chgItemized()) return;
+    var i = Number(el.getAttribute('data-i')), name = /\bgi_what\b/.test(cls);
+    chgItemsRead();
+    var it = CHG.items[i];
+    if (it) { it.ok = false; if (name) { it.cat = false; it.auto = false; } }
+    if (name) { GI.sugFor = i; chgSug(i); }
+  });
+
+  /* Money for work with no estimate behind it - a visit he has just
+     inspected, or a payment started from the day screen. It is the same road
+     as closing a job: the items first. */
+  function payForm(o) {
+    o = o || {};
+    chgNew({ kind: 'job', head: 'Take payment', cust: o.cust || '', addr: o.addr || '', phone: o.phone || '', email: o.email || '',
+             items: (o.items && o.items.length) ? o.items : [chgItemBlank()], step: 'items', ins: o.ins || null });
+    chgItemsFirst();
+    chgShow();
+  }
+  /* On the job he is standing on, the ticket already says what the work is:
+     it is written on the first line for him to correct, and he puts the price on it. */
+  function chgItemsFirst() {
+    var f = CHG.items && CHG.items[0];
+    if (f && CHG.items.length === 1 && !String(f.what || '').trim() && !Number(f.price) && CHG.what) {
+      f.what = CHG.what; f.auto = true;
+    }
+    chgItemsSync();
+  }
+
   /* ----- the screens ----- */
-  var CHG_NAMES = { amount: 'Amount', tip: 'Tip', pay: 'Payment', review: 'Review' };
+  var CHG_NAMES = { items: 'Items', amount: 'Amount', tip: 'Tip', pay: 'Payment', review: 'Review' };
 
   function chgShow() {
     if (!CHG) { render(); return; }
     mark('charge');
     var s = CHG.step;
     titleEl.textContent = s === 'done' ? 'Payment received'
-      : (s === 'wait' ? 'Payment link' : (CHG.kind === 'job' ? 'Close a job' : 'Take payment'));
-    if (s === 'tip') chgTipScreen();
+      : (s === 'wait' ? 'Payment link' : (CHG.head || (CHG.kind === 'job' ? 'Close a job' : 'Take payment')));
+    if (s === 'items' && chgItemized()) chgItemsScreen();
+    else if (s === 'tip') chgTipScreen();
     else if (s === 'pay') chgPayScreen();
     else if (s === 'review') chgReviewScreen();
     else if (s === 'wait') chgWaitScreen();
@@ -1260,8 +1626,9 @@
 
   function chgAmountScreen() {
     var job = CHG.kind === 'job', before = Number(CHG.before) || 0;
+    var itz = chgItemized(), bare = CHG.mode === 'zero' || CHG.mode === 'cancelled';
     var h = chgTop();
-    if (job) {
+    if (job && !itz) {
       h += '<div class="card">' +
         '<label class="f" style="margin-top:0"><span>Customer</span><input id="g_cust" type="text" value="' + esc(CHG.cust) + '"></label>' +
         '<label class="f"><span>Address</span><input id="g_addr" type="text" value="' + esc(CHG.addr) + '"></label>' +
@@ -1269,7 +1636,15 @@
           'placeholder="Chimney sweep and inspection" value="' + esc(CHG.what || '') + '"></label></div>';
     } else h += chgWho();
 
-    h += '<div class="card">' +
+    if (itz) {
+      /* the price of the job is what its items add up to */
+      var nIt = chgItemsLive().length;
+      if (!bare || chgItemsSum() > 0) {
+        h += '<div class="card"><div class="chg-line strong" style="padding-top:0"><span>Job total</span><b>' + money(chgDue()) + '</b></div>' +
+          '<div class="s" style="margin-top:6px">' + nIt + (nIt === 1 ? ' item' : ' items') +
+          ' · <button class="lnk" data-act="chg-goto" data-s="items">Change the items</button></div></div>';
+      }
+    } else h += '<div class="card">' +
       '<label class="f" style="margin-top:0"><span>' + (job ? 'Price of the job' : 'Job total') + '</span>' +
         '<div class="chg-money"><b>$</b><input id="g_total" type="number" inputmode="decimal" step="0.01" placeholder="0.00" value="' +
         esc(CHG.total || '') + '"></div></label>' +
@@ -1302,7 +1677,7 @@
       }
       h += '<div class="chg-sum" id="g_partsum">' + chgPartSum() + '</div></div>';
     }
-    if (job) {
+    if (job && (!itz || CHG.bareOk)) {
       h += chgPick('zero', 'Nothing was collected', 'No charge on this one') +
            chgPick('cancelled', 'The job was cancelled', '');
       if (CHG.mode === 'zero' || CHG.mode === 'cancelled') {
@@ -1312,7 +1687,8 @@
     }
     h += chgMsg() + '<div class="actions"><button class="btn primary" data-act="chg-next"' + (CHG.busy ? ' disabled' : '') + '>' +
       (CHG.busy ? 'Saving…' : (CHG.mode === 'zero' || CHG.mode === 'cancelled' ? 'Save it' : 'Continue')) + '</button>' +
-      '<button class="btn ghost" data-act="back">Cancel</button></div>';
+      (itz ? '<button class="btn ghost" data-act="chg-back">Back</button>'
+           : '<button class="btn ghost" data-act="back">Cancel</button>') + '</div>';
     show(h);
   }
 
@@ -1403,7 +1779,17 @@
     if (Number(CHG.before) > 0) {
       h += row('Job total', money(CHG.total), 'quiet') + row('Already paid', '− ' + money(CHG.before), 'quiet');
     }
-    if (!nothing) chgLines().forEach(function (l) { h += row(esc(l[0]), money(l[1]), l[0] === 'Tip' ? 'tip' : ''); });
+    var its = (chgItemized() && !(Number(CHG.before) > 0)) ? chgItemsLive() : [];
+    if (!nothing && its.length) {
+      /* his order: the items, the amount, the tip, the card fee */
+      var whole = CHG.mode === 'full';
+      its.forEach(function (i) {
+        h += row(esc(String(i.what || '').trim() || 'Chimney work'), money(i.price), whole ? '' : 'quiet');
+      });
+      if (!whole) h += row('Job total', money(CHG.total), 'quiet');
+      else if (its.length > 1 || chgTip() > 0 || chgFee() > 0) h += row('Amount', money(chgBase()), 'sub');
+      chgLines().slice(whole ? 1 : 0).forEach(function (l) { h += row(esc(l[0]), money(l[1]), l[0] === 'Tip' ? 'tip' : ''); });
+    } else if (!nothing) chgLines().forEach(function (l) { h += row(esc(l[0]), money(l[1]), l[0] === 'Tip' ? 'tip' : ''); });
     h += '<div class="tot"><span>' + (w && w.card ? 'Total on the card' : 'Total now') + '</span><b>' + money(chgCharge()) + '</b></div>' +
       '<div class="after">' + (nothing ? 'Nothing more to take. Closing it puts the job on the weekly report.'
         : (left > 0 ? money(left) + ' stays open on the job after this.' : 'This pays the job in full.')) + '</div>';
@@ -1450,6 +1836,7 @@
       try { localStorage.setItem('aio2.cardfee', x ? '1' : '0'); } catch (e) {}
     }
     if ((x = c('g_asktip')) != null) CHG.askTip = x;
+    chgItemsRead(); chgItemsSync();
   }
 
   /* Every figure on the screen follows what he types, as he types it. */
@@ -1461,6 +1848,7 @@
     put('g_fullamt', money(chgDue()));
     put('g_partsum', chgPartSum());
     put('g_tipline', chgTipLine());
+    put('g_itotal', money(chgItemsSum()));
     var pe = document.getElementById('g_pct');
     if (pe) {
       [].forEach.call(document.querySelectorAll('[data-act="chg-pct"]'), function (b) {
@@ -1474,7 +1862,10 @@
     var total = Number(CHG.total) || 0, before = Number(CHG.before) || 0;
     if (!CHG.cust && !CHG.addr) return 'Put a name or an address on it.';
     if (CHG.mode === 'zero' || CHG.mode === 'cancelled') return '';
-    if (!(total > 0)) return CHG.kind === 'job' ? 'Put in the price of the job.' : 'Put in the job total.';
+    if (!(total > 0)) {
+      return chgItemized() ? 'Nothing is priced yet. Tap Change the items and put the price in.'
+        : (CHG.kind === 'job' ? 'Put in the price of the job.' : 'Put in the job total.');
+    }
     if (CHG.mode === 'full') {
       return total < before ? 'More than that is already in. Check the job total.' : '';
     }
@@ -1489,6 +1880,18 @@
   function chgNext() {
     chgRead(); CHG.msg = '';
     var s = CHG.step;
+    if (s === 'items') {
+      if (TIDY.busy) return;
+      var badI = chgCheckItems();
+      if (badI) { CHG.msg = badI; chgShow(); return; }
+      CHG.items = chgItemsLive(); chgItemsSync();
+      GI.sugFor = null;
+      /* what he wrote by hand goes through the AI once before the invoice is made of it */
+      if (!CHG.tidyPass && chgItemsRaw().length) { chgItemsTidy(); return; }
+      CHG.tidyPass = false;
+      CHG.what = chgItemsName();
+      if (CHG.mode === 'zero' || CHG.mode === 'cancelled') CHG.mode = 'full';
+    }
     if (s === 'amount') {
       var bad = chgCheckAmount();
       if (bad) { CHG.msg = bad; chgShow(); return; }
@@ -1745,6 +2148,8 @@
     /* the note says what happened, once */
     var bits = [CHG.det.note || ''], w = wayOf(CHG.paid.way);
     if (CHG.kind === 'est' && CHG.number) bits.push((CHG.mode === 'part' ? 'Deposit on estimate ' : 'Estimate ') + CHG.number);
+    if (CHG.ins && CHG.ins.number) bits.push('Inspection ' + CHG.ins.number);
+    chgLearn();
     if (w && w.card) {
       bits.push('Paid ' + money(amount) + ' on the card through Square' +
         (CHG.paid.way === 'tap' ? ', tapped' : (CHG.paid.way === 'send' ? ', by payment link' : '')) +
@@ -1974,7 +2379,13 @@
       title = sc.title || ''; est = C.number || sc.number || '';
       var sl = sc.lines || [];
       var sum = r2(sl.reduce(function (s, l) { return s + (Number(l.price) || 0); }, 0));
-      if (sl.length && total > 0 && Math.abs(sum - total) < 0.005) lines = sl;
+      /* a payment that began with its items: they are the lines, as he wrote them */
+      var il = chgItemsLive(C).map(function (i) {
+        return { title: String(i.what || '').trim() || 'Chimney work', detail: String(i.desc || ''), price: r2(i.price) };
+      });
+      var isum = r2(il.reduce(function (s, l) { return s + l.price; }, 0));
+      if (il.length && total > 0 && Math.abs(isum - total) < 0.005) lines = il;
+      else if (sl.length && total > 0 && Math.abs(sum - total) < 0.005) lines = sl;
       else {
         /* an estimate at this address that was never accepted and does not add up to this job says nothing about it */
         if (sc.loose) { sl = []; title = ''; est = C.number || ''; }
@@ -2372,6 +2783,7 @@
                 customer_id: o.customer_id || '', job_id: o.job_id || '',
                 pay_rate: o.pay_rate, sub_amount: o.sub_amount || 0 },
               { email: was.email, phone: was.phone, number: was.number, what: was.what, scope: was.scope || null,
+                items: was.items || null,
                 inv: (R && R.id) ? { id: R.id, share: R.share, number: R.number, pl: R.pl } : null,
                 scopeAsked: !!((R && R.id) || was.scope) });
   }
@@ -2549,7 +2961,7 @@
       ((d.kind === 'inspection' || d.kind === 'report')
         ? '<button class="lnk" data-act="ins-row" data-k="toest" data-id="' + esc(d.id) + '"' +
             (d.share_id ? ' style="margin-left:18px"' : '') + '>Estimate from it</button>' +
-          '<button class="lnk" data-act="ins-row" data-k="toinv" data-id="' + esc(d.id) + '" style="margin-left:18px">Invoice</button>'
+          '<button class="lnk" data-act="ins-row" data-k="toinv" data-id="' + esc(d.id) + '" style="margin-left:18px">Take payment</button>'
         : '');
     return '<div class="card wrow" data-doc="' + esc(d.id) + '">' +
       '<div class="row"><div class="grow">' +
@@ -2778,7 +3190,7 @@
     var c = estDraft.customer || {};
     var tax = lnum(estDraft.tax);
 
-    var h = '<div class="card">' +
+    var h = estTidyNote() + '<div class="card">' +
       '<label class="f"><span>What this estimate is for</span><input id="e_title" type="text" ' +
         'placeholder="Chimney Cap, Crown Repair and Access Hole Closure" value="' +
         esc(estDraft.title || '') + '"></label>' +
@@ -2832,6 +3244,10 @@
       (estDraft.options.length > 1 ? 'If he takes everything' : 'Total') +
       '</span><b id="e_total">' + estMoney(estTotalOf(estDraft)) + '</b></div>';
 
+    h += '<button class="btn quiet ai" data-act="est-tidy" style="margin-top:16px">Tidy the wording with AI</button>' +
+      '<div class="ainote">It puts the whole estimate in order, the way Refael writes it. Prices are not touched. ' +
+      'It also runs by itself the first time an estimate is sent.</div>';
+
     if (estDraft.id) h += docStatusRow(estDraft);
 
     h += '<div class="actions">' +
@@ -2874,6 +3290,7 @@
       found: v('e_found'),
       notes: v('e_notes'),
       tax: estDraft.tax || '',
+      tidy: !!estDraft.tidy,
       options: opts
     };
   }
@@ -2902,14 +3319,14 @@
     if (who && state.me && /owner/i.test(state.me.role || '')) who += ', Owner';
     API.saveDoc({ id: d.id, kind: 'estimate', title: d.customer.name,
                   payload: { title: d.title, customer: d.customer, found: d.found,
-                             notes: d.notes, tax: d.tax,
+                             notes: d.notes, tax: d.tax, tidy: !!d.tidy,
                              options: d.options,
                              date: (estDraft && estDraft.date) || new Date().toISOString(),
                              preparedBy: who } })
       .then(function (r) {
         estDraft = { id: r.id, share_id: r.share_id, number: r.number, title: d.title,
                      customer: d.customer, found: d.found, notes: d.notes,
-                     tax: d.tax, options: d.options };
+                     tax: d.tax, tidy: !!d.tidy, options: d.options };
         WORK.rows = null;
         if (then) then(estDraft); else estimateForm(estDraft);
       })
@@ -2988,11 +3405,26 @@
       invScreen();
       return;
     }
+    var viaAi = !!it.ai;
+    delete it.ai;
+    if (CAT.mode === 'chg') {
+      pickClose();
+      if (!chgItemized() || CHG.step !== 'items') return;
+      chgRead();
+      var onList = !!catFind(it.name);
+      CHG.items = chgItemsLive();
+      CHG.items.push({ what: it.name, desc: it.desc || '', price: it.price || '', cat: onList, ok: onList || viaAi });
+      if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
+      chgItemsSync(); CHG.msg = '';
+      chgShow();
+      return;
+    }
     estDraft = estNormalise(estRead());
     var o = estDraft.options[CAT.forOpt];
     if (!o) return;
     o.items = o.items || [];
     o.items.push(it);
+    estDraft.tidy = false;        /* something new is on it: it goes through the AI again before it is sent */
     pickClose();
     estimateForm(estDraft);
   }
@@ -3084,7 +3516,7 @@
     }
     h += '</div>';
     if (o) h += '<button class="btn primary" data-act="ai-item-add">' +
-      (CAT.mode === 'inv' ? 'Add it to the payment' : 'Add it to the estimate') + '</button>';
+      (CAT.mode === 'inv' || CAT.mode === 'chg' ? 'Add it to the payment' : 'Add it to the estimate') + '</button>';
     h += '</div></div>';
     var wrap = document.createElement('div');
     wrap.innerHTML = h;
@@ -3127,7 +3559,273 @@
     var el = document.getElementById('aiitem');
     if (el) el.parentNode.removeChild(el);
     CAT.rows = null;
-    pickAdd({ name: o.name, desc: o.desc || '', qty: 1, price: price, opt: false });
+    pickAdd({ name: o.name, desc: o.desc || '', qty: 1, price: price, opt: false, ai: true });
+  }
+
+  /* ---------- the writing, put in order by the AI ----------
+     He writes it the way it comes out - on a roof, in a hurry. Before a paper
+     goes to the customer every piece of writing on it is put into the house
+     style in one pass. On an estimate: the title, what we found, the line
+     under each option, the items and what they cover, the notes. On an
+     invoice: the lines he wrote by hand. Only the words go to the AI - no
+     price, no quantity - and nothing it sends back can change a figure. He
+     reads the result before it leaves, and one tap puts his own words back. */
+  var TIDY = { busy: false, undo: null, note: null, pass: false, stop: null, token: 0 };
+
+  function tidyNums(s) {
+    return (String(s || '').match(/\d+(?:[.,]\d+)*/g) || []).map(function (n) { return n.replace(/,/g, ''); });
+  }
+  function tidyKnown(text) {
+    var known = {};
+    tidyNums(text).forEach(function (n) { known[n] = 1; });
+    return known;
+  }
+  function tidyLines(s) {
+    return String(s || '').split(/\r?\n/).map(function (l) {
+      return l.replace(/^[\s·•*\-–—]+/, '').replace(/\s+$/, '');
+    }).filter(Boolean).join('\n');
+  }
+  function tidyPara(s) { return String(s || '').replace(/\s*\n+\s*/g, ' ').replace(/^["'\s]+|["'\s]+$/g, ''); }
+
+  /* One piece of writing, as the AI gave it back, against what he wrote. A
+     piece it left alone stays. A piece that brings in a figure he never wrote
+     - a size, a number of years, a price - is refused, and his words stay. */
+  function tidyTake(next, was, fix, max, known, count) {
+    if (next == null || typeof next !== 'string') return was;
+    next = fix ? fix(next) : next.trim();
+    if (!next || next === was) return was;
+    var bad = (/\$/.test(next) && !/\$/.test(was)) || (max && next.length > max) ||
+              tidyNums(next).some(function (n) { return !known[n]; });
+    if (bad) { count.kept++; return was; }
+    return next;
+  }
+  /* A name may be respelt and given its capital letter. It may not become
+     other work: every word of the new name has to be one of his words, give
+     or take a letter or an ending, and none of his words may go missing. A
+     name that already starts with a capital is not recased - "Gas Valve
+     Replacement" on the price list stays exactly that. */
+  function tidyWords(s) {
+    return (String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []).filter(function (w) { return w.length > 2 || /\d/.test(w); });
+  }
+  function tidyLev(a, b) {
+    var prev = [], i, j;
+    for (j = 0; j <= b.length; j++) prev[j] = j;
+    for (i = 1; i <= a.length; i++) {
+      var cur = [i];
+      for (j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charAt(i - 1) === b.charAt(j - 1) ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function tidyNear(a, b) {
+    if (a === b) return true;
+    if (/\d/.test(a) || /\d/.test(b)) return false;                 /* a figure is never nearly another figure */
+    var lo = Math.min(a.length, b.length), hi = Math.max(a.length, b.length);
+    var big = a.length >= b.length ? a : b, small = a.length >= b.length ? b : a;
+    if (lo >= 4 && (big.indexOf(small) === 0 || big.lastIndexOf(small) === big.length - small.length)) return true;
+    return tidyLev(a, b) <= (hi >= 8 ? 2 : 1);
+  }
+  function tidySameName(next, was) {
+    var n = tidyWords(next), w = tidyWords(was);
+    if (!w.length || !n.length) return false;
+    var hit = function (x, list) { return list.some(function (y) { return tidyNear(x, y); }); };
+    return n.every(function (x) { return hit(x, w); }) && w.every(function (x) { return hit(x, n); });
+  }
+  function tidyTakeName(next, was, known, count) {
+    if (next == null || typeof next !== 'string') return was;
+    var t = tidyPara(next);
+    if (!t || t === was) return was;
+    if (t.toLowerCase() === was.toLowerCase() && /^[A-Z]/.test(was.trim())) return was;     /* only the capitals differ */
+    if (!tidySameName(t, was)) { count.kept++; return was; }
+    return tidyTake(next, was, tidyPara, 120, known, count);
+  }
+
+  /* while the AI is reading, the paper is held still so nothing he types is lost under it */
+  function tidySheet(on, what, skip, how) {
+    var old = document.getElementById('tidysheet');
+    if (old) old.parentNode.removeChild(old);
+    if (!on) return;
+    var wrap = document.createElement('div');
+    wrap.innerHTML = '<div class="sheet" id="tidysheet"><div class="sheet-in tidyin">' +
+      '<div class="card paid-card"><div class="chg-spin"></div>' +
+      '<div class="paid-big">Tidying the wording…</div>' +
+      '<div class="s" style="margin-top:8px">The AI is putting ' + what + ' in order, the way Refael writes it. ' +
+        'Prices are not touched. ' + how + '</div></div>' +
+      '<button class="btn ghost" data-act="tidy-stop">' + skip + '</button>' +
+      '</div></div>';
+    document.body.appendChild(wrap.firstChild);
+  }
+  function tidyStop() {
+    var f = TIDY.stop;
+    TIDY.token++; TIDY.busy = false; TIDY.stop = null; tidySheet(false);
+    if (f) f();
+  }
+  /* one call to the AI, answered once: with what came back, or with why not */
+  function tidyAsk(task, words, what, skip, onStop, done) {
+    var token = ++TIDY.token, over = false;
+    TIDY.busy = true; TIDY.stop = onStop || null;
+    tidySheet(true, what, skip, task === 'estimate' ? 'It can take up to half a minute.' : 'It takes a few seconds.');
+    var timer = setTimeout(function () { end(new Error('The AI took too long to answer.')); }, 90000);
+    function end(err, r) {
+      if (over || token !== TIDY.token) return;
+      over = true; clearTimeout(timer);
+      TIDY.busy = false; TIDY.stop = null; tidySheet(false);
+      done(err, r);
+    }
+    API.ai(task, JSON.stringify(words)).then(function (r) { end(null, r); }, function (e) { end(e); });
+  }
+
+  /* ----- an estimate ----- */
+  function estWords(d) {
+    d = d || {};
+    return {
+      title: String(d.title || ''), found: String(d.found || ''),
+      options: (d.options || []).map(function (o) {
+        o = o || {};
+        return { name: String(o.name || ''), summary: String(o.summary || ''),
+                 items: (o.items || []).map(function (it) {
+                   it = it || {};
+                   return { name: String(it.name || ''), desc: String(it.desc || ''), optional: !!it.opt };
+                 }) };
+      }),
+      notes: String(d.notes || '')
+    };
+  }
+
+  /* What came back is laid over what he wrote, piece by piece. It has to be
+     the same estimate: the same options, the same items, in the same order. */
+  function estTidyApply(d, r) {
+    var w = estWords(d), known = tidyKnown(JSON.stringify(w)), count = { kept: 0 };
+    if (!r || typeof r !== 'object' || !Array.isArray(r.options) || r.options.length !== w.options.length) return null;
+    for (var x = 0; x < w.options.length; x++) {
+      var rx = r.options[x];
+      if (!rx || !Array.isArray(rx.items) || rx.items.length !== w.options[x].items.length) return null;
+    }
+    var out = JSON.parse(JSON.stringify(d)), said = { title: 0, found: 0, sums: 0, items: 0, notes: 0 }, t;
+    t = tidyTake(r.title, w.title, tidyPara, 90, known, count);
+    if (t !== w.title) { out.title = t; said.title = 1; }
+    if (w.found.trim()) {
+      t = tidyTake(r.found, w.found, tidyPara, 0, known, count);
+      if (t !== w.found) { out.found = t; said.found = 1; }
+    }
+    var multi = w.options.length > 1;
+    w.options.forEach(function (o, i) {
+      var ro = r.options[i], oo = out.options[i];
+      if (multi) {
+        t = tidyTake(ro.name, o.name, tidyPara, 120, known, count);
+        if (t !== o.name) { oo.name = t; said.sums++; }
+      }
+      t = tidyTake(ro.summary, o.summary, tidyPara, 500, known, count);
+      if (t !== o.summary) { oo.summary = t; said.sums++; }
+      o.items.forEach(function (it, j) {
+        var ri = ro.items[j] || {}, oi = oo.items[j], hit = false;
+        if (!it.name.trim()) return;                        /* a line with no name is his to finish */
+        t = tidyTakeName(ri.name, it.name, known, count);
+        if (t !== it.name) { oi.name = t; hit = true; }
+        t = tidyTake(ri.desc, it.desc, tidyLines, 0, known, count);
+        if (t !== it.desc) { oi.desc = t; hit = true; }
+        if (hit) said.items++;
+      });
+    });
+    if (w.notes.trim()) {
+      /* the notes are his terms: every line of his stays, and none is added */
+      var had = tidyLines(w.notes).split('\n').length;
+      t = tidyTake(r.notes, w.notes, tidyLines, 0, known, count);
+      if (t !== w.notes) {
+        var got = t.split('\n').length;
+        if (got >= had && got <= had + 1) { out.notes = t; said.notes = 1; } else count.kept++;
+      }
+    }
+    var changed = [];
+    if (said.title) changed.push('the title');
+    if (said.found) changed.push('what we found');
+    if (said.sums) changed.push(said.sums === 1 ? 'the line under the option' : 'the lines under the options');
+    if (said.items) changed.push(said.items === 1 ? '1 item' : said.items + ' items');
+    if (said.notes) changed.push('the notes');
+    return { d: out, changed: changed, kept: count.kept };
+  }
+
+  function estFresh() { TIDY.undo = null; TIDY.note = null; TIDY.pass = false; }
+  function estSendNow() { TIDY.pass = false; estSave(function (d) { estSendSheet(d); }); }
+
+  function estTidy(send) {
+    if (TIDY.busy || !document.getElementById('e_name')) return;
+    var before = estNormalise(estRead());
+    estDraft = before;
+    var w = estWords(before);
+    var some = w.found.trim() || w.notes.trim() || w.options.some(function (o) {
+      return o.summary.trim() || o.items.some(function (it) { return it.name.trim() || it.desc.trim(); });
+    });
+    if (!some) {
+      if (send) { estSendNow(); return; }
+      TIDY.note = { bad: true, text: 'Write the estimate first. There is nothing to tidy yet.' };
+      estimateForm(estDraft); window.scrollTo(0, 0);
+      return;
+    }
+    tidyAsk('estimate', w, 'the estimate', send ? 'Skip it and send it as it is' : 'Stop',
+            send ? estSendNow : null, function (err, r) {
+      if (VIEW.name !== 'estform' || !document.getElementById('e_name')) return;    /* he left the estimate */
+      var res = err ? null : estTidyApply(before, r && r.estimate);
+      if (!res) {
+        TIDY.pass = !!send;
+        TIDY.note = { bad: true, send: !!send,
+                      text: 'The AI could not tidy it: ' + (err ? aiWhy(err) : 'its answer did not fit this estimate.') };
+        estimateForm(estDraft); window.scrollTo(0, 0);
+        return;
+      }
+      if (!res.changed.length) {
+        estDraft.tidy = true;
+        if (send) { estSendNow(); return; }
+        TIDY.note = { text: 'The AI read it through and found nothing to change.' };
+        estimateForm(estDraft); window.scrollTo(0, 0);
+        return;
+      }
+      TIDY.undo = before;
+      estDraft = res.d; estDraft.tidy = true;
+      TIDY.note = { done: true, send: !!send, changed: res.changed, kept: res.kept };
+      estimateForm(estDraft); window.scrollTo(0, 0);
+    });
+  }
+
+  /* "Send it to him to sign": an estimate that has never been through the AI
+     goes through it first. One that has, or that the customer already has in
+     his hands, goes straight out. */
+  function estSendGo() {
+    if (!document.getElementById('e_name')) return;
+    estDraft = estNormalise(estRead());
+    var od = state.openDoc;
+    var sent = !!(od && estDraft.id && od.id === estDraft.id && od.sent_at);
+    if (TIDY.pass || estDraft.tidy || sent) { estSendNow(); return; }
+    estTidy(true);
+  }
+  function estTidyUndo() {
+    if (!TIDY.undo || !document.getElementById('e_name')) return;
+    estDraft = TIDY.undo; estDraft.tidy = true; TIDY.undo = null;
+    TIDY.note = { text: 'Your own words are back.' };
+    estimateForm(estDraft); window.scrollTo(0, 0);
+  }
+
+  /* what the paper says about the pass, once, at the top of the screen */
+  function tidyNoteHtml(n, undoAct, again) {
+    if (!n) return '';
+    if (n.done) {
+      return '<div class="card good-note" id="e_tidy"><b>The AI tidied the wording.</b>' +
+        '<div class="s" style="margin-top:4px">Changed: ' + esc(n.changed.join(', ')) + '. Prices and quantities were not touched.</div>' +
+        (n.kept ? '<div class="s" style="margin-top:4px">' + (n.kept === 1 ? 'One part was' : n.kept + ' parts were') +
+          ' left exactly as you wrote ' + (n.kept === 1 ? 'it' : 'them') + '.</div>' : '') +
+        '<div class="s" style="margin-top:4px">' + esc(again || 'Read it through.') + '</div>' +
+        '<div style="margin-top:8px"><button class="lnk" data-act="' + undoAct + '">Put my words back</button></div></div>';
+    }
+    return '<div class="card' + (n.bad ? ' warn-note' : ' good-note') + '" id="e_tidy"><b>' + esc(n.text) + '</b>' +
+      (n.more ? '<div class="s" style="margin-top:4px">' + esc(n.more) + '</div>' : '') + '</div>';
+  }
+  function estTidyNote() {
+    var n = TIDY.note;
+    TIDY.note = null;
+    if (n && n.bad && n.send) n.more = 'Press Send again to send it as it is, or try the AI once more.';
+    return tidyNoteHtml(n, 'est-tidy-undo', n && n.send ? 'Read it through, then press Send again.' : 'Read it through.');
   }
 
   /* ---------- where a job stands, set from inside the estimate ---------- */
@@ -3221,7 +3919,7 @@
     h += '<div class="actions">' +
       '<button class="btn primary" data-act="est-send-doc">Send it to the customer</button>' +
       '<button class="btn" data-act="ins-toest">Write an estimate from it</button>' +
-      '<button class="btn" data-act="ins-toinv">Make an invoice from it</button>' +
+      '<button class="btn" data-act="ins-toinv">Take payment for this visit</button>' +
       '<a class="btn quiet" href="' + esc(estLink(state.sendingDoc)) + '" target="_blank" rel="noopener">See what he sees</a>' +
       '<button class="btn ghost" data-act="est-list">Back</button>' +
       '</div>';
@@ -3538,7 +4236,7 @@
       '<div class="actions">' +
         '<button class="btn" data-act="est-copy">Copy the link</button>' +
         '<a class="btn quiet" href="' + esc(url) + '" target="_blank" rel="noopener">See what he sees</a>' +
-        '<button class="btn ghost" data-act="est-list">Done</button>' +
+        '<button class="btn ghost" data-act="' + (insPendingFor(d) ? 'ins-ask' : 'est-list') + '">Done</button>' +
       '</div>');
     state.sendingDoc = d;
   }
@@ -3623,11 +4321,12 @@
     API.doc(id).then(function (d) {
       if (d.kind === 'inspection' || d.kind === 'report') { reportView(d); return; }
       state.openDoc = d;
+      estFresh();
       var pl = d.payload || {};
       estDraft = { id: d.id, share_id: d.share_id, number: d.number,
                    title: pl.title || '', customer: pl.customer || {},
                    found: pl.found || '', notes: pl.notes || '', tax: pl.tax || '',
-                   date: pl.date || '', options: pl.options || [] };
+                   date: pl.date || '', tidy: !!pl.tidy, options: pl.options || [] };
       if (d.signed_at) { estSigned(d); return; }
       estimateForm(estDraft);
     }).catch(gate);
@@ -5120,6 +5819,15 @@
     failed(e);
   }
 
+  /* which tabs this person has, and which one he is on - painted without drawing a screen */
+  function tabsPaint() {
+    var ok = allowed();
+    [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
+      b.classList.toggle('on', b.getAttribute('data-tab') === state.tab);
+      b.style.display = ok[b.getAttribute('data-tab')] ? '' : 'none';
+    });
+  }
+
   function render() {
     [].forEach.call(document.querySelectorAll('nav.tabs button'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === state.tab);
@@ -5249,7 +5957,9 @@
     if (tab) {
       keepCatch();
       PH.thread = null; PH.card = null; PH.compose = false;
-      state.tab = tab.getAttribute('data-tab'); state.tomorrow = false; PAY.off = 0; mark('tab'); render(); return;
+      state.tab = tab.getAttribute('data-tab'); state.tomorrow = false; PAY.off = 0;
+      if (insLeaving()) { tabsPaint(); insAskScreen(); return; }
+      mark('tab'); render(); return;
     }
 
     var cust = ev.target.closest && ev.target.closest('[data-cust]');
@@ -5308,7 +6018,7 @@
       if (pd2) { var w2 = document.createElement('div'); w2.innerHTML = dialPad(); pd2.replaceWith(w2.firstChild); }
     }
     else if (a === 'newwork') newWork();
-    else if (a === 'pay-new') invScreen(true);
+    else if (a === 'pay-new') { var pnc = jobCustomer(); payForm({ cust: pnc.name, addr: pnc.address, phone: pnc.phone }); }
     else if (a === 'iv-add') { invRead(); INV.items.push({ what: '', desc: '', price: '' }); invScreen(); }
     else if (a === 'iv-del') { invRead(); INV.items.splice(Number(act.getAttribute('data-i')), 1); invScreen(); }
     else if (a === 'iv-charge') invCharge();
@@ -5343,6 +6053,7 @@
       Inspect.picker();
     }
     else if (a === 'job-est') {
+      estFresh();
       estDraft = estBlank();
       estDraft.customer = jobCustomer();
       estimateForm(estDraft);
@@ -5435,7 +6146,7 @@
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
     else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); workDraw(); }
     else if (a === 'wk-reload') { WORK.rows = null; estimatesScreen(); }
-    else if (a === 'est-new') { estDraft = estBlank(); estimateForm(estDraft); }
+    else if (a === 'est-new') { estFresh(); estDraft = estBlank(); estimateForm(estDraft); }
     else if (a === 'est-add-opt') {
       estDraft = estNormalise(estRead());
       estDraft.options.push(optBlank(estDraft.options.length + 1));
@@ -5513,7 +6224,13 @@
       estimateForm(estDraft);
     }
     else if (a === 'est-save') estSave();
-    else if (a === 'est-send') estSave(function (d) { estSendSheet(d); });
+    else if (a === 'est-send') estSendGo();
+    else if (a === 'est-tidy') estTidy(false);
+    else if (a === 'est-tidy-undo') estTidyUndo();
+    else if (a === 'tidy-stop') tidyStop();
+    else if (a === 'ins-ask') insAskScreen();
+    else if (a === 'ins-pay') { var ipj = state.insJust; insAnswered(); insPay(ipj && ipj.doc); }
+    else if (a === 'ins-nopay') { insAnswered(); chgHome(); }
     else if (a === 'est-send-doc') estSendSheet(state.sendingDoc);
     else if (a === 'est-email') estSendEmail(state.sendingDoc);
     else if (a === 'iv-remail') { invRead(); invRcptMail(INV); invScreen(); }
@@ -5592,6 +6309,7 @@
         return;
       }
       if (!CHG) return;
+      if (a.indexOf('chg-it-') === 0 || a === 'chg-bare') { chgItemsAct(a, act); return; }
       if (a === 'chg-mode') { chgRead(); CHG.mode = act.getAttribute('data-m'); CHG.msg = ''; chgShow(); }
       else if (a === 'chg-unit') { chgRead(); CHG.unit = act.getAttribute('data-u'); chgShow(); }
       else if (a === 'chg-pct') { chgRead(); CHG.pct = Number(act.getAttribute('data-p')); chgShow(); }
@@ -5653,15 +6371,96 @@
   global_render();
   function global_render() { window.renderApp = render; }
 
+  /* ---------- after an inspection: was the visit charged for? ----------
+     He finishes the inspection and sends the report. Before the app lets go
+     of the visit it asks one thing: did you charge for it? Yes opens the
+     payment - the items, the amount, the tip, the card fee - with the
+     customer and the inspection already on it. No, and he is done. It is
+     asked once for an inspection he has just finished, never for an old one
+     opened from My Work. */
+  function insJustSet(doc) {
+    if (!doc || !doc.id) return;
+    if (state.insJust && state.insJust.doc && state.insJust.doc.id === doc.id) return;
+    state.insJust = { doc: doc, at: Date.now(), asked: false };
+  }
+  function insPendingFor(d) {
+    var j = state.insJust;
+    if (!j || !j.doc || j.asked || Date.now() - j.at > 3 * 3600 * 1000) return false;
+    if (!d) return true;
+    if (d.id && d.id === j.doc.id) return true;
+    /* an estimate written for the same house on the same visit: the address first, the name failing that */
+    function n(s) { return String(s || '').split(',')[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+    var a = j.doc.customer || {}, b = d.customer || {};
+    var a1 = n(a.address || a.addr), b1 = n(b.address || b.addr);
+    if (a1 && b1) return a1 === b1;
+    return !!n(a.name) && n(a.name) === n(b.name);
+  }
+  function insAnswered() { if (state.insJust) state.insJust.asked = true; }
+  /* He is walking away from an inspection he has just finished - from the
+     screen that says it is saved, or from the one that sends it - by a tab or
+     by the arrow, without having been asked. */
+  function insLeaving() {
+    if (view.querySelector('[data-ins="done"]')) {
+      var d = window.LAST_INSPECTION;
+      if (d && d.fresh) insJustSet(d);
+      return insPendingFor(d);
+    }
+    if (document.getElementById('sd_phone')) return insPendingFor(state.sendingDoc);
+    return false;
+  }
+
+  function insAskScreen() {
+    var j = state.insJust;
+    if (!j || !j.doc) { render(); return; }
+    var d = j.doc, c = d.customer || {};
+    mark('insask');
+    titleEl.textContent = 'Inspection';
+    var l1 = [d.number, d.title].filter(Boolean).join(' · ');
+    var l2 = [c.name, c.address || c.addr].filter(Boolean).join(' · ');
+    show('<div class="chg-ask"><div class="q">Did you charge for this visit?</div>' +
+      (l1 ? '<div class="s">' + esc(l1) + '</div>' : '') +
+      (l2 ? '<div class="s">' + esc(l2) + '</div>' : '') + '</div>' +
+      '<div class="actions">' +
+        '<button class="btn primary" data-act="ins-pay">Yes — take the payment</button>' +
+        '<button class="btn" data-act="ins-nopay">No, nothing was charged</button>' +
+      '</div>');
+    window.scrollTo(0, 0);
+  }
+
+  /* The first line of the payment is the inspection itself, named the way the
+     price list names it. The price is his to put in - it is never guessed. */
+  function insItem(doc) {
+    var lvl = Number(doc.level) || 0;
+    var kind = String(doc.title || '').split(' · ')[0].trim();
+    var bits = [];
+    if (lvl && kind) bits.push(kind);
+    if (doc.number) bits.push('Report ' + doc.number);
+    var what = lvl ? 'Inspection — Level ' + lvl
+      : (kind ? (/inspect/i.test(kind) ? kind : kind + ' inspection') : 'Inspection');
+    return { what: what, desc: bits.join('\n'), price: '', cat: false, auto: true, ok: true };
+  }
+  function insPay(doc) {
+    var c = (doc && doc.customer) || {};
+    payForm({ cust: c.name || '', addr: c.address || c.addr || '', phone: c.phone || '', email: c.email || '',
+              items: [insItem(doc || {})],
+              ins: { id: (doc && doc.id) || '', number: (doc && doc.number) || '', title: (doc && doc.title) || '' } });
+  }
+
   /* What the inspection screen hands back to the app when he is finished. */
   window.afterInspection = function (what, doc) {
     if (!doc) return;
+    if (doc.fresh) insJustSet(doc);
     if (what === 'send') {
       state.sendingDoc = doc;
       estSendSheet(doc);
       return;
     }
+    if (what === 'done') {
+      if (insPendingFor(doc)) insAskScreen(); else render();
+      return;
+    }
     if (what === 'toest') {
+      estFresh();
       estDraft = {
         id: '',
         customer: doc.customer || {},
@@ -5671,11 +6470,8 @@
       estimateForm(estDraft);
     }
     if (what === 'toinv') {
-      var ic = doc.customer || {};
-      INV = invBlank();
-      INV.name = ic.name || ''; INV.address = ic.address || ic.addr || '';
-      INV.phone = ic.phone || ''; INV.email = ic.email || '';
-      invScreen();
+      if (state.insJust && state.insJust.doc && state.insJust.doc.id === doc.id) insAnswered();
+      insPay(doc);
     }
   };
 
@@ -5800,7 +6596,8 @@
   function insPack(d) {
     var pl = d.payload || {}, c = pl.customer || {};
     var items = pl.items || (Array.isArray(pl.components) ? oldItems(pl) : []);
-    return { customer: { name: c.name || '', address: c.address || c.addr || '', phone: c.phone || '', email: c.email || '' },
+    return { id: d.id || '', number: d.number || '', title: pl.title || pl.modeName || '', level: pl.level || null,
+             customer: { name: c.name || '', address: c.address || c.addr || '', phone: c.phone || '', email: c.email || '' },
              found: items.filter(function (i) { return i.verdict === 'defect'; })
                .map(function (i) { return '• ' + (i.label || i.key) + (i.note ? ' - ' + i.note : ''); }).join('\n') };
   }
@@ -5843,6 +6640,7 @@
   }
 
   function goBack() {
+    if (!backing && insLeaving()) { insAskScreen(); return; }
     var s = BACK.pop();
     if (!s) { state.tab = 'today'; VIEW = { name: 'tab', arg: null }; paintBack(); render(); return; }
     backing = true;
@@ -5869,6 +6667,7 @@
         inv: INV,
         est: estDraft,
         chg: CHG,
+        insq: state.insJust || null,
         ins: !!view.querySelector('[data-ins="next"],[data-ins="v"],[data-ins="save"]'),
         work: { q: WORK.q, filter: WORK.filter }
       }));
@@ -5901,6 +6700,7 @@
     if (s.est) estDraft = s.est;
     if (s.job) state.onJob = s.job;
     if (s.work) { WORK.q = s.work.q || ''; WORK.filter = s.work.filter || 'all'; }
+    if (s.insq) state.insJust = s.insq;
     state.tab = s.tab || 'today';
     if (s.ph) PH.tab = s.ph;
     PH.thread = null; PH.card = null; PH.compose = false;
@@ -5922,6 +6722,7 @@
         SAYS[String(state.onJob.id)] = state.onJob;
         jobOpen(state.onJob.id); return true;
       }
+      if (v.name === 'insask' && state.insJust) { insAskScreen(); return true; }
       if (v.name === 'inv' && INV) { invScreen(); return true; }
       if (v.name === 'estform' && estDraft) { estimateForm(estDraft); return true; }
       if (v.name === 'newwork') { newWork(); return true; }
@@ -5960,15 +6761,17 @@
         if (where && where.chg && where.chg.tapRef) {
           CHG = where.chg; state.tab = where.tab || 'estimates';
           chgTapBack(tapBack);
+          tabsPaint();
           return;
         }
       }
       /* the phone threw the page away while the camera was open: straight back into the inspection */
       if (where && where.ins && window.Inspect && Inspect.goOn && Inspect.goOn()) {
         titleEl.textContent = 'Inspection';
+        tabsPaint();
         return;
       }
-      if (!(where && reopen(where))) render();
+      if (where && reopen(where)) tabsPaint(); else render();
     }).catch(gate);
   }
 

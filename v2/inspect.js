@@ -417,6 +417,7 @@
         share_id: (r && r.share_id) || '',
         number: (global.docNo ? global.docNo('inspection', r && r.number) : (r && r.number)) || '',
         kind: 'inspection',
+        fresh: true,           /* finished a moment ago: the app asks once whether the visit was charged for */
         title: S.tpl.name + (S.level ? ' \u00b7 Level ' + S.level : ''),
         level: S.level || null,
         customer: { name: S.meta.name || '', address: S.meta.address || '',
@@ -432,8 +433,7 @@
         '<div class="actions">' +
           '<button class="btn primary" data-ins="send">Send it to the customer</button>' +
           '<button class="btn" data-ins="toest">Write an estimate for him</button>' +
-          '<button class="btn" data-ins="toinv">Make an invoice for him</button>' +
-          '<button class="btn ghost" data-act="back">Done</button>' +
+          '<button class="btn ghost" data-ins="done">Done</button>' +
         '</div>';
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = 'Save this inspection'; }
@@ -460,7 +460,7 @@
     if (!t) return;
     var a = t.getAttribute('data-ins');
     if (a === 'pick') { begin(t.getAttribute('data-k'), global.INSPECT_META || {}); return; }
-    if (a === 'send' || a === 'toest' || a === 'toinv') {
+    if (a === 'send' || a === 'toest' || a === 'toinv' || a === 'done') {
       if (global.afterInspection) global.afterInspection(a, global.LAST_INSPECTION || {});
       return;
     }
