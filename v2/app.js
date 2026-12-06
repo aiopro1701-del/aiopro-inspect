@@ -2771,8 +2771,11 @@
     keepSave();
   }
 
-  /* Write the paper and send it. With his email on file this happens by
-     itself the moment the money is in; without one, the button does it. */
+  /* Write the paper and send it. The paper is written by itself the moment
+     the money is in, so every job with money on it - an open job with a
+     deposit as much as a closed one - has its invoice in the list. It is
+     emailed by itself when his email is on file; without one it waits,
+     ready, for an address or for the button that texts it. */
   function chgRcpt(auto) {
     if (!CHG) return;
     if (!auto) chgRead();
@@ -2783,6 +2786,15 @@
     if (!auto && mine.email && !ok) { alert('That email does not look right. Check it and send again.'); return; }
     if (mine.rcpt && mine.rcpt.share) {          /* already written: this is "send it" or "send it again" */
       mine.rcpt.sent = false;
+      /* an address put in after the paper was written goes onto the paper before it goes out */
+      var pcu = (mine.rcpt.pl && mine.rcpt.pl.customer) || null;
+      if (pcu && mine.rcpt.id && (String(pcu.email || '') !== String(mine.email || '') || String(pcu.phone || '') !== String(mine.phone || ''))) {
+        pcu.email = mine.email || ''; pcu.phone = mine.phone || '';
+        API.saveDoc({ id: mine.rcpt.id, kind: 'receipt', title: mine.cust || '', payload: mine.rcpt.pl })
+          .catch(function () {})                 /* the email still goes; the paper keeps what it had */
+          .then(function () { WORK.rows = null; chgRcptMail(mine); chgRepaint(mine); });
+        return;
+      }
       chgRcptMail(mine);
       chgRepaint(mine);
       return;
@@ -2819,7 +2831,7 @@
     }); });
   }
   function chgRcptAuto() {
-    if (CHG && CHG.paid && CHG.paid.amount > 0 && !CHG.noRcpt && !CHG.rcpt && mailOk(CHG.email)) chgRcpt(true);
+    if (CHG && CHG.paid && CHG.paid.amount > 0 && !CHG.noRcpt && !CHG.rcpt) chgRcpt(true);
   }
 
   function chgRcptBlock() {
