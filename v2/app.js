@@ -423,6 +423,30 @@
     return !!(it && String(it.what || '').trim() && !it.cat && CAT.rows && !catFind(it.what));
   }
 
+  /* The price list learns a line it has not seen. A line that is already on
+     it is only counted as used: a price bent for one customer must not become
+     the list price, and words written for one house must not become the
+     list's. A blank on the list - no price yet, nothing about what it covers
+     - is the one thing a later use may fill in. The list is read first, so a
+     line is never taken for new only because the list had not loaded. */
+  function catTeach(items) {
+    items = (items || []).filter(function (it) { return it && String(it.name || '').trim(); });
+    if (!items.length) return;
+    var go = function (rows) {
+      var fresh = false;
+      items.forEach(function (it) {
+        var n = String(it.name).trim(), low = n.toLowerCase(), known = null;
+        rows.forEach(function (r) { if (!known && String(r.name || '').trim().toLowerCase() === low) known = r; });
+        if (!known) fresh = true;
+        API.catalogPut(n, known && String(known.descr || '').trim() ? '' : String(it.desc || ''),
+                       known && Number(known.price) > 0 ? 0 : (Number(it.price) || 0)).catch(function () {});
+      });
+      if (fresh) CAT.rows = null;            /* a new line: the list is read again the next time it is opened */
+    };
+    if (CAT.rows && CAT.rows.length) go(CAT.rows);
+    else API.catalog().then(function (rows) { go(rows || []); }).catch(function () {});
+  }
+
   function catNeed() {
     if (CAT.rows || CAT.loading) return;
     CAT.loading = true; CAT.err = false;
@@ -1385,7 +1409,7 @@
         if (t !== was.what) { it.what = t; hit = true; }
       }
       if (was.desc.trim()) {              /* what he wrote is tidied; nothing is written for him on an invoice */
-        t = tidyTake(ri.desc, was.desc, tidyLines, 0, known, count);
+        t = tidyTake(ri.desc, was.desc, tidySteps, 0, known, count);
         if (t !== was.desc) { it.desc = t; hit = true; }
       }
       if (hit) { n++; undo.push(was); }
@@ -3307,13 +3331,9 @@
     var btn = document.querySelector('[data-act="est-save"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
 
-    /* Anything he wrote by hand joins the price list for next time. */
-    d.options.forEach(function (o) {
-      (o.items || []).forEach(function (it) {
-        if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
-      });
-    });
-    CAT.rows = null;
+    /* Anything he wrote by hand joins the price list for next time. What is
+       already on the list keeps its own price and its own words. */
+    catTeach(d.options.reduce(function (all, o) { return all.concat(o.items || []); }, []));
 
     var who = (state.me && state.me.name) || '';
     if (who && state.me && /owner/i.test(state.me.role || '')) who += ', Owner';
@@ -3400,7 +3420,7 @@
       invRead();
       INV.items = (INV.items || []).filter(function (x) { return x.what || Number(x.price); });
       INV.items.push({ what: it.name, desc: it.desc || '', price: it.price || '', cat: true });
-      if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
+      catTeach([it]);
       pickClose();
       invScreen();
       return;
@@ -3414,7 +3434,7 @@
       var onList = !!catFind(it.name);
       CHG.items = chgItemsLive();
       CHG.items.push({ what: it.name, desc: it.desc || '', price: it.price || '', cat: onList, ok: onList || viaAi });
-      if (it.name) API.catalogPut(it.name, it.desc || '', Number(it.price) || 0).catch(function () {});
+      catTeach([it]);
       chgItemsSync(); CHG.msg = '';
       chgShow();
       return;
@@ -3562,22 +3582,39 @@
     pickAdd({ name: o.name, desc: o.desc || '', qty: 1, price: price, opt: false, ai: true });
   }
 
-  /* ---------- the writing, put in order by the AI ----------
-     He writes it the way it comes out - on a roof, in a hurry. Before a paper
-     goes to the customer every piece of writing on it is put into the house
-     style in one pass. On an estimate: the title, what we found, the line
-     under each option, the items and what they cover, the notes. On an
-     invoice: the lines he wrote by hand. Only the words go to the AI - no
-     price, no quantity - and nothing it sends back can change a figure. He
-     reads the result before it leaves, and one tap puts his own words back. */
+  /* ---------- the writing, made professional by the AI ----------
+     He writes it the way it comes out - on a roof, in a hurry, in shorthand,
+     sometimes not in English. Before a paper goes to the customer the AI
+     reads every piece of writing on it, works out exactly what he means, and
+     writes that the way the company writes. On an estimate: the title, what
+     we found, the line under each option, the items and what they cover, the
+     notes. On an invoice: the lines he wrote by hand. Only the words go to
+     the AI - no price, no quantity - and nothing it sends back can change a
+     figure or turn one job into another. He reads the result before it
+     leaves, and one tap puts his own words back. */
   var TIDY = { busy: false, undo: null, note: null, pass: false, stop: null, token: 0 };
 
   function tidyNums(s) {
     return (String(s || '').match(/\d+(?:[.,]\d+)*/g) || []).map(function (n) { return n.replace(/,/g, ''); });
   }
+  /* a figure he wrote out in words is his figure too: "three rows" may come back as "3 rows" */
+  var TIDY_SAID = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+                    ten: '10', eleven: '11', twelve: '12', fifteen: '15', twenty: '20', thirty: '30', forty: '40', fifty: '50',
+                    'אחד': '1', 'אחת': '1', 'שני': '2', 'שתי': '2', 'שניים': '2', 'שתיים': '2', 'שלוש': '3', 'שלושה': '3',
+                    'ארבע': '4', 'ארבעה': '4', 'חמש': '5', 'חמישה': '5', 'שש': '6', 'שישה': '6', 'שבע': '7', 'שבעה': '7',
+                    'שמונה': '8', 'תשע': '9', 'תשעה': '9', 'עשר': '10', 'עשרה': '10' };
+  function tidySaid(text) {
+    var out = [];
+    (String(text || '').toLowerCase().match(/[a-z]+|[א-ת]+/g) || []).forEach(function (w) {
+      var n = TIDY_SAID.hasOwnProperty(w) ? TIDY_SAID[w] : null;
+      if (!n && w.length > 2 && /[א-ת]/.test(w) && TIDY_SAID.hasOwnProperty(w.slice(1))) n = TIDY_SAID[w.slice(1)];   /* a letter in front */
+      if (n) out.push(n);
+    });
+    return out;
+  }
   function tidyKnown(text) {
     var known = {};
-    tidyNums(text).forEach(function (n) { known[n] = 1; });
+    tidyNums(text).concat(tidySaid(text)).forEach(function (n) { known[n] = 1; });
     return known;
   }
   function tidyLines(s) {
@@ -3586,6 +3623,15 @@
     }).filter(Boolean).join('\n');
   }
   function tidyPara(s) { return String(s || '').replace(/\s*\n+\s*/g, ' ').replace(/^["'\s]+|["'\s]+$/g, ''); }
+  /* What an item covers is one step to a line. Where the AI ran two steps
+     together on one line they are set apart again - at a full stop, where the
+     next word starts a sentence. "St. Louis" is not the end of one. */
+  function tidySteps(s) {
+    return tidyLines(String(s || '').replace(/([a-z0-9)"'%])\.[ \t]+(?=[A-Z])/g, function (m, c, i, all) {
+      var word = all.slice(0, i + 1).split(/\s+/).pop();
+      return /^(?:St|No|Dr|Mr|Mrs|Ms|Co|Inc|Ltd|vs|approx|ft|in)$/i.test(word) ? m : c + '.\n';
+    }));
+  }
 
   /* One piece of writing, as the AI gave it back, against what he wrote. A
      piece it left alone stays. A piece that brings in a figure he never wrote
@@ -3599,11 +3645,16 @@
     if (bad) { count.kept++; return was; }
     return next;
   }
-  /* A name may be respelt and given its capital letter. It may not become
-     other work: every word of the new name has to be one of his words, give
-     or take a letter or an ending, and none of his words may go missing. A
-     name that already starts with a capital is not recased - "Gas Valve
-     Replacement" on the price list stays exactly that. */
+  /* A name comes back the way a price list says it: shorthand written out,
+     the spelling right, in English - "tp top 4 rows" is "Tuck pointing — top
+     4 rows". It may not become other work. Every figure of his is still in
+     it and none is new, and where he wrote it in English at least half of
+     the things he named are still named: "Gas fireplace service" cannot come
+     back as "Gas log system". A name that already starts with a capital is
+     not recased - "Gas Valve Replacement" on the price list stays exactly
+     that. */
+  var TIDY_FILL = { the: 1, and: 1, 'for': 1, 'with': 1, from: 1, 'new': 1, old: 1, off: 1, out: 1, all: 1, fix: 1, clean: 1,
+                    install: 1, replace: 1, remove: 1, repair: 1, change: 1, put: 1, make: 1, build: 1, need: 1, needs: 1, check: 1 };
   function tidyWords(s) {
     return (String(s || '').toLowerCase().match(/[a-z0-9]+/g) || []).filter(function (w) { return w.length > 2 || /\d/.test(w); });
   }
@@ -3625,13 +3676,19 @@
     var lo = Math.min(a.length, b.length), hi = Math.max(a.length, b.length);
     var big = a.length >= b.length ? a : b, small = a.length >= b.length ? b : a;
     if (lo >= 4 && (big.indexOf(small) === 0 || big.lastIndexOf(small) === big.length - small.length)) return true;
+    var ba = a.replace(/[aeiou]/g, ''), bb = b.replace(/[aeiou]/g, '');
+    if (lo >= 3 && ba.length >= 3 && ba === bb) return true;        /* "lvl" is "level", "chimny" is "chimney" */
     return tidyLev(a, b) <= (hi >= 8 ? 2 : 1);
   }
   function tidySameName(next, was) {
-    var n = tidyWords(next), w = tidyWords(was);
-    if (!w.length || !n.length) return false;
-    var hit = function (x, list) { return list.some(function (y) { return tidyNear(x, y); }); };
-    return n.every(function (x) { return hit(x, w); }) && w.every(function (x) { return hit(x, n); });
+    var n = tidyWords(next);
+    if (!n.length) return false;
+    var has = tidyNums(next).concat(tidySaid(next));
+    if (tidyNums(was).some(function (x) { return has.indexOf(x) < 0; })) return false;       /* a figure of his went missing */
+    var w = tidyWords(was).filter(function (x) { return !/\d/.test(x) && !TIDY_FILL.hasOwnProperty(x); });
+    if (!w.length) return true;               /* shorthand only, or not in English: there is no word of his to hold it to */
+    var kept = w.filter(function (x) { return n.some(function (y) { return tidyNear(x, y); }); }).length;
+    return kept * 2 >= w.length;
   }
   function tidyTakeName(next, was, known, count) {
     if (next == null || typeof next !== 'string') return was;
@@ -3651,8 +3708,8 @@
     wrap.innerHTML = '<div class="sheet" id="tidysheet"><div class="sheet-in tidyin">' +
       '<div class="card paid-card"><div class="chg-spin"></div>' +
       '<div class="paid-big">Tidying the wording…</div>' +
-      '<div class="s" style="margin-top:8px">The AI is putting ' + what + ' in order, the way Refael writes it. ' +
-        'Prices are not touched. ' + how + '</div></div>' +
+      '<div class="s" style="margin-top:8px">The AI is reading ' + what + ' and writing it up professionally, the way Refael writes it. ' +
+        'It keeps what you said. Prices are not touched. ' + how + '</div></div>' +
       '<button class="btn ghost" data-act="tidy-stop">' + skip + '</button>' +
       '</div></div>';
     document.body.appendChild(wrap.firstChild);
@@ -3724,18 +3781,20 @@
         if (!it.name.trim()) return;                        /* a line with no name is his to finish */
         t = tidyTakeName(ri.name, it.name, known, count);
         if (t !== it.name) { oi.name = t; hit = true; }
-        t = tidyTake(ri.desc, it.desc, tidyLines, 0, known, count);
+        t = tidyTake(ri.desc, it.desc, tidySteps, 0, known, count);
         if (t !== it.desc) { oi.desc = t; hit = true; }
         if (hit) said.items++;
       });
     });
     if (w.notes.trim()) {
-      /* the notes are his terms: every line of his stays, and none is added */
+      /* the notes are his terms: every line of his stays, and none is added.
+         A line of his that says two things may come back as two lines. */
       var had = tidyLines(w.notes).split('\n').length;
+      var things = w.notes.split(/[.;\n]+/).filter(function (x) { return /[a-z0-9א-ת]/i.test(x); }).length;
       t = tidyTake(r.notes, w.notes, tidyLines, 0, known, count);
       if (t !== w.notes) {
         var got = t.split('\n').length;
-        if (got >= had && got <= had + 1) { out.notes = t; said.notes = 1; } else count.kept++;
+        if (got >= had && got <= Math.max(had + 1, things)) { out.notes = t; said.notes = 1; } else count.kept++;
       }
     }
     var changed = [];
@@ -6427,17 +6486,25 @@
     window.scrollTo(0, 0);
   }
 
+  /* What an inspection usually costs. It is only where the line starts: he
+     or the technician changes the figure on the line whenever the visit was
+     charged differently. */
+  var INS_PRICE = { 1: 69, 2: 99 };
+
   /* The first line of the payment is the inspection itself, named the way the
-     price list names it. The price is his to put in - it is never guessed. */
+     price list names it, at its usual price. An inspection with no level has
+     no usual price: that one is his to put in. */
   function insItem(doc) {
-    var lvl = Number(doc.level) || 0;
-    var kind = String(doc.title || '').split(' · ')[0].trim();
+    var title = String(doc.title || '');
+    var lvl = Number(doc.level) || Number((/\blevel\s*([12])\b/i.exec(title) || [])[1]) || 0;
+    var kind = title.split(' · ')[0].trim();
+    if (/^(?:inspection\s*[—–-]\s*)?level\s*[12](?:\s+inspection)?$/i.test(kind)) kind = '';     /* the title was only the level */
     var bits = [];
     if (lvl && kind) bits.push(kind);
     if (doc.number) bits.push('Report ' + doc.number);
     var what = lvl ? 'Inspection — Level ' + lvl
       : (kind ? (/inspect/i.test(kind) ? kind : kind + ' inspection') : 'Inspection');
-    return { what: what, desc: bits.join('\n'), price: '', cat: false, auto: true, ok: true };
+    return { what: what, desc: bits.join('\n'), price: INS_PRICE[lvl] || '', cat: false, auto: true, ok: true };
   }
   function insPay(doc) {
     var c = (doc && doc.customer) || {};
