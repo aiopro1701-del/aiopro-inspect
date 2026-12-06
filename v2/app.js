@@ -3327,6 +3327,10 @@
       return o;
     }).filter(function (o) { return o.items.length; });
     if (!d.options.length) { alert('An estimate needs at least one item with a price.'); return; }
+    /* What each option comes to is written on it. The server reads that
+       figure the moment the customer signs: it is the total on the signed
+       paper and in the alert that says he signed. */
+    d.options.forEach(function (o) { o.price = r2(legacyOptTotal(o, lnum(d.tax))); });
 
     var btn = document.querySelector('[data-act="est-save"]');
     if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
@@ -4391,34 +4395,75 @@
     }).catch(gate);
   }
 
-  /* Once he has signed it, it stops being a draft and becomes a record. */
+  /* Once he has signed it, it stops being a draft and becomes a record: the
+     paper as he signed it - what was found, each piece of work with its
+     price, the scope notes - and under it his name, the day, and his
+     signature. Both shapes of estimate read here: the first one, where an
+     option was a single priced line, and the one made of items. */
   function estSigned(d) {
     titleEl.textContent = d.number || 'Signed';
-    var pl = d.payload || {}, opts = pl.options || [], picked = d.choices || [];
+    var pl = d.payload || {}, c = pl.customer || {}, tax = lnum(pl.tax);
+    var opts = estNormalise({ options: JSON.parse(JSON.stringify(pl.options || [])) }).options;
+    var many = opts.length > 1;
+    var picked = (d.choices || []).map(Number).filter(function (i) { return i >= 0 && i < opts.length; });
+    if (!picked.length) picked = opts.map(function (o, i) { return i; });      /* nothing was chosen between: all of it was accepted */
+    var day = ivrSignedOn(d), who = String(d.signer_name || '').trim() || 'the customer';
+    var bullets = function (t) {
+      return String(t || '').split(/\n+/).map(function (x) { return x.replace(/^[\s·•*\-–—]+/, '').trim(); }).filter(Boolean);
+    };
+    var list = function (bl) {
+      return bl.length ? '<ul class="sbul">' + bl.map(function (b) { return '<li>' + esc(b) + '</li>'; }).join('') + '</ul>' : '';
+    };
     var took = 0;
-    var rows = opts.map(function (o, i) {
-      var on = picked.indexOf(i) >= 0 || picked.indexOf(String(i)) >= 0;
-      if (on) took += Number(o.price) || 0;
-      return '<div class="row signrow' + (on ? ' on' : '') + '">' +
-        '<div class="grow"><div class="t">' + esc(o.title || ('Option ' + (i + 1))) + '</div>' +
-        (o.detail ? '<div class="s">' + esc(o.detail) + '</div>' : '') + '</div>' +
-        '<div class="estsum">' + estMoney(o.price) + '</div></div>';
-    }).join('');
-    show('<div class="card">' +
+    var h = '<div class="card">' +
         '<span class="pill ok">signed</span>' +
-        '<div class="t" style="margin-top:8px">' + esc((pl.customer || {}).name || '') + '</div>' +
-        '<div class="s">' + esc((pl.customer || {}).address || '') + '</div>' +
-        '<div class="tl-meta">Signed by ' + esc(d.signer_name || '') + ' on ' + esc(String(d.signed_at || '').slice(0, 10)) + '</div>' +
-      '</div>' +
-      '<div class="hd">What he took</div><div class="card">' + rows + '</div>' +
-      '<div class="esttotal"><span>Accepted</span><b>' + estMoney(took) + '</b></div>' +
-      (d.signature ? '<div class="hd">His signature</div><div class="card"><img class="sigimg" src="' + esc(d.signature) + '" alt="signature"></div>' : '') +
-      '<div class="actions">' +
+        (String(pl.title || '').trim() ? '<div class="t" style="margin-top:8px">' + esc(pl.title) + '</div>' : '') +
+        '<div class="' + (String(pl.title || '').trim() ? 's' : 't') + '" style="margin-top:' + (String(pl.title || '').trim() ? '2' : '8') + 'px">' + esc(c.name || '') + '</div>' +
+        '<div class="s">' + esc(c.address || c.addr || '') + '</div>' +
+        '<div class="tl-meta">Signed by ' + esc(who) + (day ? ' on ' + esc(pretty(day)) : '') + '</div>' +
+      '</div>';
+    if (String(pl.found || '').trim()) {
+      h += '<div class="hd">What we found</div><div class="card"><div class="spara">' + esc(pl.found) + '</div></div>';
+    }
+    opts.forEach(function (o, i) {
+      var t = legacyOptTotal(o, tax), mine = picked.indexOf(i) >= 0;
+      if (mine) took += t;
+      h += '<div class="hd">' + (many ? esc(o.name || ('Option ' + (i + 1))) + (mine ? ' · accepted' : ' · not taken') : 'The work') + '</div>' +
+        '<div class="card spaper' + (mine ? '' : ' off') + '">';
+      if (String(o.summary || '').trim()) h += '<div class="s ssum">' + esc(o.summary) + '</div>';
+      (o.items || []).forEach(function (it) {
+        if (!it || !(String(it.name || '').trim() || String(it.desc || '').trim() || lnum(it.price))) return;
+        var qty = lnum(it.qty) || 1, line = qty * lnum(it.price);
+        h += '<div class="sline"><div class="row"><div class="grow"><div class="t">' + esc(it.name || 'The work') + '</div></div>' +
+          '<div class="estright"><div class="estsum">' +
+            (it.opt ? (lnum(it.price) > 0 ? '+ ' + estMoney(line) : '') : (lnum(it.price) > 0 ? estMoney(line) : 'Included')) + '</div>' +
+            (it.opt ? '<span class="pill quiet">optional</span>' : '') + '</div></div>' +
+          list(bullets(it.desc)) +
+          (qty !== 1 ? '<div class="tl-meta">' + qty + ' × ' + estMoney(lnum(it.price)) + '</div>' : '') +
+          (it.opt ? '<div class="tl-meta">An add-on he could choose. It is not in the total.</div>' : '') +
+          '</div>';
+      });
+      if (lnum(o.disc)) {
+        h += '<div class="row sdisc"><div class="grow s">Discount</div><div class="estsum">−' + estMoney(lnum(o.disc)) + '</div></div>';
+      }
+      if (tax) h += '<div class="row sdisc"><div class="grow s">Tax ' + esc(tax) + '%</div><div class="estsum"></div></div>';
+      if (many) h += '<div class="esttotal"><span>Option total</span><b>' + estMoney(t) + '</b></div>';
+      h += '</div>';
+    });
+    h += '<div class="esttotal"><span>Accepted</span><b>' + estMoney(took) + '</b></div>';
+    h += (bullets(pl.notes).length ? '<div class="hd">Scope notes</div><div class="card">' + list(bullets(pl.notes)).replace('class="sbul"', 'class="sbul first"') + '</div>' : '');
+    var sig = /^data:image\/(?:png|jpe?g);base64,/i.test(String(d.signature || '')) ? String(d.signature) : '';
+    h += '<div class="hd">His signature</div><div class="card">' +
+      (sig ? '<img class="sigimg" src="' + esc(sig) + '" alt="signature">' : '<div class="s">It was signed by name, with no drawn signature on file.</div>') +
+      '<div class="ssig"><b>' + esc(who) + '</b><span>' + esc(day ? pretty(day) : '') + '</span></div></div>';
+    h += '<div class="actions">' +
         (/^(booked|closed|lost)$/.test(String(d.status || '')) ? ''
           : '<button class="btn primary" data-act="dep-doc" data-id="' + esc(d.id) + '">Take payment</button>') +
         '<a class="btn quiet" href="' + esc(estLink(d)) + '" target="_blank" rel="noopener">Open the signed page</a>' +
         '<button class="btn ghost" data-act="est-list">Back</button>' +
-      '</div>');
+      '</div>';
+    show(h);
+    window.scrollTo(0, 0);
   }
 
   /* ---------- messages ----------
@@ -6645,7 +6690,8 @@
         (Number(d.total) > 0 ? '<div class="estsum">' + estMoney(d.total) + '</div>' : '') +
         '<span class="pill ok">signed</span></div></div>' +
       '<div class="s" style="margin-top:8px">Nothing is paid on it yet.</div>' +
-      '<div class="wfoot"><button class="lnk" data-act="dep-doc" data-id="' + esc(d.id) + '">Take payment</button></div></div>';
+      '<div class="wfoot">' + workFile(d) +
+        '<button class="lnk" data-act="dep-doc" data-id="' + esc(d.id) + '"' + (d.share_id ? ' style="margin-left:18px"' : '') + '>Take payment</button></div></div>';
   }
   function linkRow(p) {
     var m = p.meta || {};

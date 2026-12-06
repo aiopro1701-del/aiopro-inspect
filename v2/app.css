@@ -666,3 +666,19 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 .sheet-in.tidyin{flex:0 0 auto}
 .sheet-in.tidyin .card{margin-bottom:12px}
 #e_tidy{margin-bottom:12px}
+
+/* ---------- a signed estimate, read back as the paper it is ---------- */
+.spaper.off{opacity:.5}
+.ssum{margin-bottom:10px}
+.sline{padding:10px 0;border-top:1px solid var(--line)}
+.spaper > .sline:first-child{padding-top:0;border-top:0}
+.sline .t{white-space:normal}
+.sbul{margin:6px 0 0;padding-left:18px;color:var(--muted);font-size:14px;line-height:1.45}
+.sbul.first{margin-top:0}
+.sbul li{margin:2px 0}
+.spara{white-space:pre-wrap;font-size:15px;line-height:1.5}
+.sdisc{padding-top:8px;border-top:1px solid var(--line)}
+.sigimg{background:#fbfaf7;border-radius:10px}
+.ssig{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:10px;
+  padding-top:10px;border-top:1px solid var(--line);font-size:14px}
+.ssig span{color:var(--muted)}
