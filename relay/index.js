@@ -3,7 +3,8 @@
    It is a linked device on the bot's own WhatsApp number. It does two
    things and decides nothing:
      - every text written in a GROUP is handed to the `wa` function;
-     - whatever the `wa` function says is approved, it posts.
+     - whatever the `wa` function says is approved, it posts - and the
+       papers that ride with a message go out behind it as PDF files.
    Private chats never leave this process: they are dropped on arrival,
    not stored and not forwarded. What may be read or written, and where,
    is decided in the database (wa_groups.listen / speak), not here. */
@@ -15,6 +16,7 @@ import pino from 'pino';
 import { createServer } from 'node:http';
 import { rm } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { generateKeyPairSync, createPrivateKey, createPublicKey, createHash, sign as edSign } from 'node:crypto';
 
 const env = (k, d = '') => (process.env[k] ?? d).trim();
@@ -57,6 +59,95 @@ export function loadKey(file = CFG.keyFile) {
 export function signHeaders(key, raw, now = Date.now()) {
   const digest = createHash('sha256').update(raw).digest('hex');
   return { 'x-wa-key': key.pub, 'x-wa-ts': String(now), 'x-wa-sig': edSign(null, Buffer.from(now + '\n' + digest), key.priv).toString('base64') };
+}
+
+/* ---------- the papers, as files ----------
+   A closing names the papers the customer was given: his inspection report,
+   his estimate, his invoice & receipt. Each is a page of the app. Here the
+   page is opened the way the customer opens it and printed to a PDF, so the
+   group gets the file itself and not an address. Nothing but the app's own
+   three pages is ever opened. If there is no browser on this server, or a
+   page will not print, that paper goes as its address instead - the message
+   itself never waits long on any of it and never fails because of it. */
+const PAPER_ROOT = env('PAPER_ROOT', 'https://aiopro1701-del.github.io/aiopro-inspect/v2/');
+const BROWSERS = env('PLAYWRIGHT_BROWSERS_PATH', '/opt/wa-relay-browsers');
+process.env.PLAYWRIGHT_BROWSERS_PATH = BROWSERS;      /* said before the library is loaded, so it looks in the right place from the first try */
+export function okPaper(f, root = PAPER_ROOT) {
+  return !!(f && typeof f.url === 'string' && f.url.startsWith(root)
+    && /^(report|sign|receipt)\.html\?d=[a-z0-9]{6,40}$/i.test(f.url.slice(root.length)));
+}
+export function paperName(f) {
+  const n = String((f && f.name) || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  return /\.pdf$/i.test(n) ? n : (n || 'document') + '.pdf';
+}
+const capOf = (f) => String((f && f.caption) || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+/* a promise that is given so long and no longer */
+function within(p, ms, what) {
+  let t;
+  const late = new Promise((_, no) => { t = setTimeout(() => no(new Error(what + ' took too long')), ms); });
+  return Promise.race([p, late]).finally(() => clearTimeout(t));
+}
+async function openBrowser() {
+  const { chromium } = await import('playwright-core');
+  const tmp = tmpdir();
+  return chromium.launch({
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    env: { ...process.env, HOME: tmp, XDG_CACHE_HOME: tmp, XDG_CONFIG_HOME: tmp },
+  });
+}
+/* One page, printed. A paper is long; a page that stayed short is a page
+   that could not find it, and that is not sent to anybody. */
+export async function printPage(browser, url, minText = 400) {
+  const ctx = await browser.newContext({ viewport: { width: 816, height: 1056 } });
+  try {
+    const page = await ctx.newPage();
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
+    await page.waitForFunction((n) => ((document.body && document.body.innerText) || '').length >= n, minText, { timeout: 15000 });
+    const pdf = await page.pdf({ format: 'Letter', printBackground: true,
+                                 margin: { top: '10mm', bottom: '10mm', left: '8mm', right: '8mm' } });
+    if (!pdf || pdf.length < 2000) throw new Error('the page printed empty');
+    return Buffer.from(pdf);
+  } finally { await ctx.close().catch(() => {}); }
+}
+/* Every paper of one message, printed before anything is posted, so the
+   message and its files go out together. Never throws: a paper that could
+   not be printed comes back without its file. */
+export async function printPapers(files, { open = openBrowser, root = PAPER_ROOT } = {}) {
+  const list = (Array.isArray(files) ? files : []).filter((f) => okPaper(f, root)).slice(0, 6);
+  if (!list.length) return [];
+  const out = list.map((f) => ({ f, pdf: null }));
+  let b = null;
+  try {
+    b = await within(open(), 30000, 'the browser');
+    for (const x of out) {
+      try { x.pdf = await within(printPage(b, x.f.url), 60000, 'the page'); }
+      catch (e) { log.warn({ paper: paperName(x.f), err: e.message }, 'paper not printed'); }
+    }
+  } catch (e) { log.warn({ err: e.message }, 'no browser, the papers go as addresses'); }
+  finally { if (b) await b.close().catch(() => {}); }
+  return out;
+}
+/* The files, right behind the message. One that has no file is said by its address. */
+export async function postPapers(sock, group, papers, wait = sleep) {
+  let files = 0, links = 0;
+  for (const x of (papers || [])) {
+    try {
+      await wait(700 + Math.random() * 800);
+      if (x.pdf) {
+        const cap = capOf(x.f);
+        await sock.sendMessage(group, { document: x.pdf, mimetype: 'application/pdf', fileName: paperName(x.f), ...(cap ? { caption: cap } : {}) });
+        files++;
+      } else {
+        await sock.sendMessage(group, { text: (capOf(x.f) ? capOf(x.f) + '\n' : '') + x.f.url });
+        links++;
+      }
+    } catch (e) { log.warn({ paper: paperName(x.f), err: e.message }, 'paper not posted'); }
+  }
+  return { files, links };
+}
+/* one line in the function's log, the way the setup says where it got to */
+async function note(stage) {
+  try { await fetch(CFG.fn + '?relay=' + encodeURIComponent(stage), { signal: AbortSignal.timeout(8000) }); } catch { /* only a note */ }
 }
 
 /* ---------- talking to the wa function ---------- */
@@ -250,11 +341,17 @@ async function start() {
       for (const it of items) {
         try {
           await sleep(1500 + Math.random() * 3000);        // never a burst
+          const papers = await printPapers(it.files);      // [] for a message with no papers
           const quoted = it.reply_to ? recent.get(it.reply_to) : undefined;
           const sent = await sock.sendMessage(it.group, { text: it.text }, quoted ? { quoted } : undefined);
           if (sent) remember(sent);
           await call('sent', { id: it.id, wa_msg_id: sent?.key?.id || '' });
           log.info({ id: it.id }, 'posted');
+          if (papers.length) {
+            const r = await postPapers(sock, it.group, papers);
+            log.info({ id: it.id, ...r }, 'papers posted');
+            note('papers-' + r.files + '-files-' + r.links + '-links-of-' + papers.length);
+          }
         } catch (e) {
           log.warn({ id: it.id, err: e.message }, 'could not post');
           await call('failed', { id: it.id, error: e.message }).catch(() => {});
@@ -285,6 +382,18 @@ if (process.argv.includes('--check')) {
   const miss = checkConfig();
   console.log(miss.length ? 'missing: ' + miss.join(', ') : 'settings look complete');
   process.exit(miss.length ? 2 : 0);
+} else if (process.argv.includes('--print-test')) {
+  /* can this server print a page to a file? asked by the setup, answered by the exit code */
+  let b = null, ok = false;
+  try {
+    b = await within(openBrowser(), 30000, 'the browser');
+    const html = '<h1>AIO Pro Chimney</h1>' + '<p>The relay can print a page to a file.</p>'.repeat(12);
+    const pdf = await within(printPage(b, 'data:text/html,' + encodeURIComponent(html)), 60000, 'the page');
+    ok = pdf.subarray(0, 5).toString() === '%PDF-';
+    console.log(ok ? 'printed ' + pdf.length + ' bytes' : 'what came out is not a PDF');
+  } catch (e) { console.log('cannot print: ' + e.message); }
+  if (b) await b.close().catch(() => {});
+  process.exit(ok ? 0 : 1);
 } else if (import.meta.url === 'file://' + process.argv[1]) {
   if (CFG.port) createServer((_, res) => { res.writeHead(200); res.end('ok'); }).listen(CFG.port);
   listenForPings().catch((e) => log.warn({ err: e.message }, 'no live pings, sweeping only'));

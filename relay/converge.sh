@@ -122,6 +122,31 @@ if [ "$changed" = 1 ] || ! systemctl is-active --quiet wa-relay; then
   sleep 4
 fi
 
+# 8. A browser, to print the customer's papers into files for the group.
+#    It is looked for only after the relay is up, and nothing in this step
+#    can stop the relay: without a browser the papers go out as addresses
+#    instead of files. A try that did not work is not repeated for an hour.
+BROWSERS=/opt/wa-relay-browsers
+pw=$(node -p 'require(process.argv[1]).version' "$APP/node_modules/playwright-core/package.json" 2>/dev/null || echo "")
+if [ -n "$pw" ] && [ "$(cat "$STATE/browser" 2>/dev/null)" != "$pw" ] \
+   && [ -z "$(find "$STATE/browser-tried" -mmin -60 2>/dev/null)" ]; then
+  touch "$STATE/browser-tried"
+  tell installing-browser
+  mkdir -p "$BROWSERS"
+  (cd "$APP" && PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" timeout 900 node node_modules/playwright-core/cli.js \
+      install --with-deps --only-shell chromium >"$STATE/browser.log" 2>&1) \
+    || (cd "$APP" && PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" timeout 600 node node_modules/playwright-core/cli.js \
+      install --only-shell chromium >>"$STATE/browser.log" 2>&1) || true
+  chmod -R a+rX "$BROWSERS" 2>/dev/null || true
+  if runuser -u wabot -- env PLAYWRIGHT_BROWSERS_PATH="$BROWSERS" HOME=/tmp \
+       timeout 120 node "$APP/index.js" --print-test >>"$STATE/browser.log" 2>&1; then
+    echo "$pw" > "$STATE/browser"
+    tell "browser-ok-$pw"
+  else
+    tell "browser-cannot-print-$pw"
+  fi
+fi
+
 if systemctl is-active --quiet wa-relay; then
   show "service: running   code: $(git -C "$REPO" rev-parse --short HEAD)"
   tell "running-$(git -C "$REPO" rev-parse --short HEAD:relay)"

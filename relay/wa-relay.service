@@ -17,7 +17,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-MemoryMax=400M
+MemoryMax=1G
 
 [Install]
 WantedBy=multi-user.target
