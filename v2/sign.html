@@ -123,6 +123,14 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
   padding:16px;text-align:center;font-size:16px}
 .done img{max-width:240px;border:1px solid #cfe3d7;border-radius:8px;background:#fff;
   margin-top:10px}
+.dep{border:2px solid var(--rust);border-radius:14px;padding:16px;margin-top:12px;background:#fff}
+.dep h3{margin:0 0 6px;font-size:17px}
+.dep .rows{margin:12px 0 14px;font-size:15px}
+.dep .rows div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #eee5db}
+.dep .rows div.t{font-weight:800;font-size:16px;border-bottom:none}
+.dep .small{font-size:13px;color:#666;margin-top:10px}
+.dep.paid{border:1px solid #b9dcc7;background:#eaf3ee;color:var(--ok)}
+.dep a.btn{text-align:center;text-decoration:none;box-sizing:border-box;margin-top:12px}
 .center{text-align:center;padding:60px 20px;color:#777}
 .hint{margin:0 0 10px;color:#555}
 
@@ -179,6 +187,9 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
 
   var doc = null, photos = {}, picked = {}, extras = {};
   var S = { open: false, name: '', date: '', sig: null };
+  /* the deposit: he is back from the payment page when the address says paid=1 */
+  var DEP = { busy: false, checking: false, late: false, msg: '', tries: 0 };
+  var cameBack = q.get('paid') === '1';
   var pad = null, strokes = 0;
 
   function esc(s) {
@@ -216,6 +227,20 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
       return r.text().then(function (t) {
         var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) { d = t; }
         if (!r.ok) throw new Error((d && (d.message || d.hint)) || ('server said ' + r.status));
+        return d;
+      });
+    });
+  }
+
+  function payCall(body) {
+    return fetch(CONFIG.url + '/functions/v1/pay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: CONFIG.key,
+                 Authorization: 'Bearer ' + CONFIG.key },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (d) {
+        if (!r.ok || !d || d.error) throw new Error((d && d.error) || 'The payment page did not answer. Please try again.');
         return d;
       });
     });
@@ -281,6 +306,12 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
     (doc.choices || []).forEach(function (i) { picked[Number(i)] = true; });
     S.date = todayTyped();
     render();
+    var dp = doc.deposit;
+    if (cameBack) {
+      try { history.replaceState(null, '', location.pathname + '?d=' + encodeURIComponent(share)); } catch (e0) {}
+      if (dp && !dp.paid && dp.open && dp.ready) checkDeposit();
+      else toDeposit();
+    }
   }).catch(function (e) {
     app.innerHTML = '<div class="center">' + esc(e.message) + '</div>';
   });
@@ -423,7 +454,95 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
         esc(doc.signer_name || 'the customer') + ' on ' + esc(day(doc.signed_at)) + '</div>' +
       (doc.signature ? '<img src="' + esc(doc.signature) + '" alt="">' : '') +
       '<div style="font-size:14px;color:#4a6d59;margin-top:10px">' +
-        'We will call you to book it in. Thank you.</div></div>';
+        (depositOpen() ? 'One step left to hold your date: the deposit, just below.'
+                       : 'We will call you to book it in. Thank you.') + '</div></div>' +
+      depositHTML();
+  }
+
+  /* ---------- the deposit ----------
+     Once the estimate is signed the customer can put the deposit down right
+     here. What it comes to is worked out at the office; this page only shows
+     it and sends him to the page he pays on. */
+  function depositOpen() {
+    var p = doc && doc.deposit;
+    return !!(p && !p.paid && p.open && p.ready && num(p.charge) > 0);
+  }
+  function depositHTML() {
+    var p = doc.deposit;
+    if (!p) return '';
+    if (p.paid) {
+      return '<div class="dep paid" id="dep"><h3>&#10003; Deposit received &mdash; ' + money(p.amount) + '</h3>' +
+        '<div>Thank you. Your place on the schedule is held, and we will call you to set the day.' +
+        (num(p.balance) > 0 ? ' The balance of ' + money(p.balance) + ' is due when the work is completed.' : '') + '</div>' +
+        (p.receipt ? '<a class="btn wide noprint" href="receipt.html?d=' + encodeURIComponent(p.receipt) +
+          '">Open your invoice &amp; receipt</a>' : '') + '</div>';
+    }
+    if (!depositOpen()) return '';
+    if (DEP.checking) {
+      return '<div class="dep noprint" id="dep"><h3>Checking your payment&hellip;</h3>' +
+        '<div class="small">This takes a few seconds. Please keep this page open.</div></div>';
+    }
+    return '<div class="dep noprint" id="dep"><h3>Reserve your place on the schedule</h3>' +
+      '<div>A ' + esc(String(p.pct)) + '% deposit holds your date. The rest is due when the work is completed.</div>' +
+      '<div class="rows">' +
+        '<div><span>Deposit (' + esc(String(p.pct)) + '% of ' + money(doc.total) + ')</span><span>' + money(p.amount) + '</span></div>' +
+        (num(p.fee) > 0 ? '<div><span>Card processing fee</span><span>' + money(p.fee) + '</span></div>' : '') +
+        '<div class="t"><span>To pay today</span><span>' + money(p.charge) + '</span></div>' +
+      '</div>' +
+      '<button class="btn wide" id="depgo" type="button"' + (DEP.busy ? ' disabled' : '') + '>' +
+        (DEP.busy ? 'Opening the payment page&hellip;' : 'Pay the deposit securely &mdash; ' + money(p.charge)) + '</button>' +
+      '<div class="err" id="deperr">' + esc(DEP.msg) + '</div>' +
+      (DEP.late ? '<button class="btn ghost wide" id="depchk" type="button" style="margin-top:10px">I have paid &mdash; check again</button>' : '') +
+      '<div class="small">You pay on a secure page run by Square; we never see your card number. ' +
+        'You can add a tip there if you wish. Rather pay another way? Call or text ' +
+        esc(String(CO.phone).replace(/^(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3')) + '.</div>' +
+      '</div>';
+  }
+  function toDeposit() {
+    var el = document.getElementById('dep') || document.getElementById('signsec');
+    if (el) el.scrollIntoView({ block: 'start' });
+  }
+  /* The estimate as the office has it now: after signing, and after paying. */
+  function reload() {
+    return rpc('v2_doc_public_get', { p_share: share }).then(function (d) {
+      if (d) {
+        if (window.docNo) d.number = window.docNo(d.kind || 'estimate', d.number);
+        doc = d;
+        (doc.choices || []).forEach(function (i) { picked[Number(i)] = true; });
+      }
+      render();
+    }).catch(function () { render(); });
+  }
+  function payDeposit() {
+    if (DEP.busy) return;
+    DEP.busy = true; DEP.msg = ''; render();
+    payCall({ op: 'deposit', share: share }).then(function (r) {
+      if (r && r.paid) { DEP.busy = false; return reload().then(toDeposit); }
+      if (!r || !r.url) throw new Error('The payment page did not open. Please try again.');
+      location.href = r.url;                      /* he comes back to this page when he has paid */
+    }).catch(function (e) {
+      DEP.busy = false;
+      DEP.msg = (e && e.message) || 'The payment page did not open. Please try again.';
+      render(); toDeposit();
+    });
+  }
+  /* Back from the payment page: the office is asked until it says the money is in. */
+  function checkDeposit() {
+    DEP.checking = true; DEP.late = false; DEP.msg = ''; DEP.tries = 0;
+    render(); toDeposit();
+    (function ask() {
+      function again() {
+        if (++DEP.tries < 8) { setTimeout(ask, 2500); return; }
+        DEP.checking = false; DEP.late = true;
+        DEP.msg = 'We have not seen the payment yet. If you paid, it can take a minute to arrive: press “I have paid” below. ' +
+                  'If you did not, nothing was taken.';
+        render(); toDeposit();
+      }
+      payCall({ op: 'deposit_check', share: share }).then(function (r) {
+        if (r && r.paid) { DEP.checking = false; DEP.late = false; return reload().then(toDeposit); }
+        again();
+      }).catch(again);
+    })();
   }
 
   function signPanel(opts, many) {
@@ -527,6 +646,10 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
     if (p) p.onclick = function () { window.print(); };
     var st = document.getElementById('start');
     if (st) st.onclick = function () { openSign(); };
+    var dg = document.getElementById('depgo');
+    if (dg) dg.onclick = function () { payDeposit(); };
+    var dc = document.getElementById('depchk');
+    if (dc) dc.onclick = function () { checkDeposit(); };
 
     [].forEach.call(document.querySelectorAll('input[data-x]'), function (cb) {
       cb.onchange = function () {
@@ -560,7 +683,14 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
   }
 
   function updateBar(signed, many) {
-    if (signed) { bar.hidden = true; return; }
+    if (signed) {
+      if (!depositOpen() || DEP.checking) { bar.hidden = true; return; }
+      bar.hidden = false;
+      barText.innerHTML = 'Deposit to hold your date <b style="color:#1a1614">' + money(doc.deposit.charge) + '</b>';
+      barBtn.textContent = 'Pay';
+      barBtn.onclick = function () { toDeposit(); };
+      return;
+    }
     bar.hidden = false;
     var t = many ? grand() : grand();
     barText.innerHTML = S.open
@@ -627,8 +757,9 @@ canvas{width:100%;height:190px;background:#fbfaf7;border:1.5px dashed #c9c2b5;
       doc.signature = sig;
       doc.choices = chosen;
       S.open = false;
-      window.scrollTo(0, 0);
-      render();
+      return reload().then(function () {
+        if (depositOpen()) toDeposit(); else window.scrollTo(0, 0);
+      });
     }).catch(function (e) {
       go.disabled = false; go.textContent = 'Sign and accept';
       err.textContent = e.message;
