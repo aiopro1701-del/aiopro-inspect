@@ -419,6 +419,15 @@
     return null;
   }
 
+  /* A name that is on his price list is his own name for that work. The AI
+     does not give it another one: the same work under two names becomes two
+     lines on the list the next time he saves. It comes back spelled the way
+     the list spells it. */
+  function catName(name) {
+    var on = catFind(name);
+    return on ? String(on.name || '').trim() : '';
+  }
+
   function invIsNew(it) {
     return !!(it && String(it.what || '').trim() && !it.cat && CAT.rows && !catFind(it.what));
   }
@@ -1405,7 +1414,7 @@
     raw.forEach(function (it, k) {
       var ri = r[k] || {}, was = { it: it, what: String(it.what || ''), desc: String(it.desc || '') }, hit = false, t;
       if (was.what.trim()) {
-        t = tidyTakeName(ri.name, was.what, known, count);
+        t = catName(was.what) || tidyTakeName(ri.name, was.what, known, count);
         if (t !== was.what) { it.what = t; hit = true; }
       }
       if (was.desc.trim()) {              /* what he wrote is tidied; nothing is written for him on an invoice */
@@ -2891,7 +2900,7 @@
      estimates, inspections and reports, each with its date and the file
      itself one tap away. */
 
-  var WORK = { rows: null, q: '', filter: 'all', open: null, names: {} };
+  var WORK = { rows: null, q: '', filter: 'all', open: null, names: {}, at: 0, busy: 0, timer: 0 };
 
   var WORK_KINDS = [
     { key: 'invoice',    label: 'Invoices',               match: ['invoice', 'receipt'] },
@@ -3113,14 +3122,80 @@
     show(html);
   }
 
+  /* ---------- My Work keeps itself up to date ----------
+     The papers are pulled once and kept, so the tab opens at once. They used
+     to stay as they were until the app was closed and opened again: a
+     customer signed, and the estimate was not on the open jobs. Now they are
+     read again, quietly, every time he comes to the tab, comes back to the
+     app, or the office says something happened - and once a minute while
+     the list is in front of him. What is on the screen is drawn again only
+     when something on it changed. */
+  var WORK_EVERY = 5000, WORK_STALE = 60000;
+
+  function workShow() {
+    /* he has gone into a paper, or a sheet is open over the list: it is drawn the next time the list is */
+    if (state.tab !== 'estimates' || !document.getElementById('e_q') || document.querySelector('.sheet')) return;
+    var q = document.getElementById('e_q'), had = document.activeElement === q, at = had ? q.value.length : 0;
+    workDraw();
+    if (had) {                      /* he was in the search box: he still is */
+      q = document.getElementById('e_q');
+      if (q) { q.focus(); try { q.setSelectionRange(at, at); } catch (e) {} }
+    }
+  }
+
+  function workAgain() {
+    if (!WORK.rows || (WORK.busy && Date.now() - WORK.busy < 30000)) return;
+    clearTimeout(WORK.timer);
+    var wait = WORK_EVERY - (Date.now() - (WORK.at || 0));
+    if (wait > 0) {                 /* read a moment ago: it is looked at once more when that moment is over */
+      WORK.timer = setTimeout(function () {
+        if (state.tab === 'estimates' && !document.hidden && API.hasKey()) workAgain();
+      }, wait + 50);
+      return;
+    }
+    var was = WORK.rows, who = window.AS_PERSON || '', changed = false;
+    /* the list was put aside meanwhile - a paper saved, another man's app opened: the next look reads it whole */
+    function still() { return WORK.rows === was && (window.AS_PERSON || '') === who; }
+    function same(a, b) { try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return false; } }
+    WORK.busy = Date.now();
+    API.work().then(function (rows) {
+      WORK.at = Date.now();
+      if (!still()) { WORK.busy = 0; return; }
+      rows = rows || [];
+      if (!same(rows, was)) { WORK.rows = was = rows; changed = true; }
+      return Promise.all([
+        API.closings().catch(function () { return null; }),
+        pendLoad().catch(function () { return null; })
+      ]).then(function (r) {
+        WORK.busy = 0;
+        if (!still()) return;
+        if (r[0] && !same(r[0], WORK.open)) { WORK.open = r[0]; changed = true; }
+        if (r[1]) {
+          var links = r[1].filter(function (p) {
+            return !who || p.person_id === who || (p.meta || {}).person === who;
+          });
+          if (!same(links, WORK.links)) { WORK.links = links; changed = true; }
+        }
+        if (changed) workShow();
+      });
+    }).catch(function () { WORK.busy = 0; });
+  }
+
+  /* once a minute while the list itself is in front of him, whatever the office said or did not say */
+  function workStale() {
+    if (state.tab === 'estimates' && WORK.rows && document.getElementById('e_q') &&
+        Date.now() - (WORK.at || 0) > WORK_STALE) workAgain();
+  }
+
   function estimatesScreen(q) {
     mark('tab');
     titleEl.textContent = 'My Work';
     if (typeof q === 'string') WORK.q = q;
-    if (WORK.rows) { workDraw(); return; }
+    if (WORK.rows) { workDraw(); workAgain(); return; }
     loading('your work');
     API.work().then(function (rows) {
       WORK.rows = rows || [];
+      WORK.at = Date.now();
       workDraw();
       /* the open jobs come in beside the papers, and never hold them up */
       WORK.open = null;
@@ -3735,7 +3810,14 @@
       TIDY.busy = false; TIDY.stop = null; tidySheet(false);
       done(err, r);
     }
-    API.ai(task, JSON.stringify(words)).then(function (r) { end(null, r); }, function (e) { end(e); });
+    /* his price list is read while the AI works, so a name that is on it is known to be his */
+    var list = (CAT.rows && CAT.rows.length) ? null : Promise.race([
+      API.catalog().then(function (rows) { if (!(CAT.rows && CAT.rows.length)) CAT.rows = rows || []; }, function () {}),
+      new Promise(function (res) { setTimeout(res, 6000); })
+    ]);
+    API.ai(task, JSON.stringify(words)).then(function (r) {
+      if (list) list.then(function () { end(null, r); }); else end(null, r);
+    }, function (e) { end(e); });
   }
 
   /* ----- an estimate ----- */
@@ -3783,7 +3865,7 @@
       o.items.forEach(function (it, j) {
         var ri = ro.items[j] || {}, oi = oo.items[j], hit = false;
         if (!it.name.trim()) return;                        /* a line with no name is his to finish */
-        t = tidyTakeName(ri.name, it.name, known, count);
+        t = catName(it.name) || tidyTakeName(ri.name, it.name, known, count);
         if (t !== it.name) { oi.name = t; hit = true; }
         t = tidyTake(ri.desc, it.desc, tidySteps, 0, known, count);
         if (t !== it.desc) { oi.desc = t; hit = true; }
@@ -4030,7 +4112,7 @@
   function firstName(n) { return String(n || '').trim().split(/\s+/)[0] || 'there'; }
 
   /* His letter, written the way he writes it. */
-  function estEmailHtml(d, url) {
+  function estEmailHtml(d, url, shots) {
     var pl = d.payload || d, c = pl.customer || d.customer || {};
     var opts = (pl.options || []).filter(function (o) {
       return (o.items || []).some(function (it) { return it && (it.name || lnum(it.price)); });
@@ -4071,7 +4153,7 @@
     h += '<p style="margin:0 0 10px">Hello ' + esc(firstName(c.name)) + ',</p>';
     h += '<p style="margin:0 0 10px">Thank you for having us out to ' +
       esc(c.address || c.addr || 'your home') +
-      '. Your estimate is attached, with the photographs.</p>';
+      '. Your estimate is attached' + (shots ? ', with the photographs' : '') + '.</p>';
 
     if (pl.found) h += head('WHAT WE FOUND') +
       '<p style="margin:0 0 10px">' + esc(String(pl.found).trim()) + '</p>';
@@ -4098,8 +4180,9 @@
     if (notes.length) h += head('GOOD TO KNOW') + bullets(notes);
 
     h += head('TO MOVE FORWARD');
-    h += '<p style="margin:0 0 10px">Tap &quot;View estimate&quot; to see all of it with the ' +
-      'photos, then &quot;Sign&quot; — it takes a minute on your phone. Or call or text me ' +
+    h += '<p style="margin:0 0 10px">Tap &quot;View estimate&quot; to ' +
+      (shots ? 'see all of it with the photos' : 'read all of it') +
+      ', then &quot;Sign&quot; — it takes a minute on your phone. Or call or text me ' +
       'at (314) 379-2871 and we will get you on the schedule.</p>';
     h += '<p style="margin:0 0 10px">Prices are valid for 30 days. Any question at all, just call.</p>';
 
@@ -4163,7 +4246,7 @@
       };
       var out = window.AIOPDF.estimate(e, shots);
       if (btn) btn.textContent = 'Sending…';
-      return blobB64(out.blob).then(function (b64) { return { out: out, b64: b64 }; });
+      return blobB64(out.blob).then(function (b64) { return { out: out, b64: b64, shots: shots.length }; });
     }).then(function (r) {
       var url = estLink(d);
       return fetch(MAILER, {
@@ -4181,7 +4264,7 @@
           message: 'Hello ' + firstName(((d.payload || {}).customer || d.customer || {}).name) +
             ',\n\nYour estimate from AIO Pro Chimney is attached. You can also read it and sign it here:\n' +
             url + '\n\nAny question at all, call or text (314) 379-2871.\n\nRefael Maman\nAIO Pro Chimney',
-          html: estEmailHtml(d, url),
+          html: estEmailHtml(d, url, r.shots),
           pdf: r.b64,
           pdfName: r.out.fn
         })
@@ -6949,7 +7032,7 @@
       PULSE.busy = false;
       p = String(p || '');
       if (!PULSE.last) { PULSE.last = p; return; }
-      if (p === PULSE.last) return;
+      if (p === PULSE.last) { workStale(); return; }
       PULSE.last = p;
       if (typing()) return;          /* his hands are on it - leave it alone */
       if (VIEW.name === 'wa') { waScreen(true); return; }
