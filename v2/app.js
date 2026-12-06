@@ -1836,9 +1836,15 @@
         (CHG.way === 'send' ? '<label><input type="checkbox" id="g_asktip"' + (CHG.askTip ? ' checked' : '') +
           '> Let him add a tip himself on the payment page</label>' : '') + '</div>';
     }
+    /* The card was handed to the Square app and no answer has come back. He
+       is here by his own hand, so the first thing offered is to record what
+       Square took - not to charge the card a second time. */
+    var out = !!(CHG.tapRef && CHG.way === 'tap' && !nothing);
     h += chgMsg() + '<div class="actions">' +
-      '<button class="btn primary" data-act="chg-go"' + (CHG.busy ? ' disabled' : '') + '>' + chgGoLabel() + '</button>' +
-      (CHG.tapRef ? '<button class="btn" data-act="chg-tapok">The Square app took it — record it</button>' : '') +
+      (out ? '<button class="btn primary" data-act="chg-tapok">The card went through — record it</button>' : '') +
+      '<button class="btn' + (out ? '' : ' primary') + '" data-act="chg-go"' + (CHG.busy ? ' disabled' : '') + '>' +
+        (out ? 'It did not — tap the card again' : chgGoLabel()) + '</button>' +
+      (!out && CHG.tapRef ? '<button class="btn" data-act="chg-tapok">The Square app took it — record it</button>' : '') +
       '<button class="btn ghost" data-act="chg-back">Back</button></div>';
     show(h);
   }
@@ -1995,7 +2001,8 @@
         version: '1.3',
         state: String(ref || ''),
         notes: String(note || '').slice(0, 500),
-        options: { supported_tender_types: ['CREDIT_CARD'] }
+        /* auto_return: the Square app hands the phone back by itself once the card has gone through */
+        options: { supported_tender_types: ['CREDIT_CARD'], auto_return: true }
       }));
     }
     if (kind === 'android') {
@@ -2006,6 +2013,10 @@
         'S.com.squareup.pos.WEB_CALLBACK_URI=' + SQ_RETURN + ';' +
         'S.com.squareup.pos.CLIENT_ID=' + SQ_APP_ID + ';' +
         'S.com.squareup.pos.API_VERSION=v2.0;' +
+        /* Without this the Square app sits on its "Receipt sent" screen until
+           somebody presses New Sale, and this app never hears that the card
+           went through. 3200 is the shortest wait Square allows. */
+        'l.com.squareup.pos.AUTO_RETURN_TIMEOUT_MS=3200;' +
         'i.com.squareup.pos.TOTAL_AMOUNT=' + cents + ';' +
         'S.com.squareup.pos.CURRENCY_CODE=USD;' +
         'S.com.squareup.pos.REQUEST_METADATA=' + encodeURIComponent(String(ref || '')) + ';' +
@@ -2048,7 +2059,8 @@
     var url = sqTapUrl(amt, chgItemName() + (CHG.cust ? ' - ' + CHG.cust : ''), ref);
     if (!url) { CHG.msg = 'Tapping a card works on a phone with the Square app on it.'; chgShow(); return; }
     CHG.tapRef = ref; CHG.tapAmt = amt;
-    CHG.msg = 'Opening the Square app… If nothing opened, the Square app is not on this phone - go back and take it another way.';
+    CHG.msg = 'Take the card in the Square app. It brings you back here by itself a few seconds after the card goes through. ' +
+      'Still on Square’s screen? Press New Sale there. If Square did not open, it is not on this phone - go back and take it another way.';
     chgShow();            /* this writes it down before the jump */
     keepSave();
     location.href = url;
@@ -2110,6 +2122,12 @@
       '<div class="hd">Send him the link</div><div class="card">' +
       '<label class="f" style="margin-top:0"><span>His mobile</span><input id="g_phone" type="tel" inputmode="tel" value="' + esc(CHG.phone || '') + '"></label>' +
       '<button class="btn primary" data-act="chg-text" style="margin-top:14px">Text him the link</button>' +
+      '<label class="f"><span>His email</span><input id="g_email" type="email" inputmode="email" autocapitalize="off" ' +
+        'autocorrect="off" value="' + esc(CHG.email || '') + '"></label>' +
+      '<button class="btn" data-act="chg-mail" style="margin-top:14px">' + (CHG.mailSent ? 'Email it again' : 'Email him the link') + '</button>' +
+      '<div class="ainote' + (CHG.mailBad ? ' bad' : '') + '" id="g_mailmsg">' + esc(CHG.mailSay || (chgPaperId()
+        ? 'Goes out from the company Gmail, with a button that opens the payment page.'
+        : 'Opens your mail app with the letter ready. You press send.')) + '</div>' +
       (navigator.share ? '<button class="btn" data-act="chg-share" style="margin-top:10px">Send it another way</button>' : '') +
       '<button class="btn" data-act="chg-copy" style="margin-top:10px">Copy the link</button></div>' +
       chgMsg() +
@@ -2119,6 +2137,97 @@
       '<button class="lnk danger" data-act="chg-drop" style="display:block;margin:16px auto 0">Cancel this link</button></div>';
     show(h);
   }
+  /* ----- the payment link by email -----
+     From the company Gmail, the way his estimates go: what it is for, what
+     it comes to, and one button. The mailer sends for a paper of the
+     sender's own, so a link that hangs on an estimate, an inspection or an
+     invoice goes out under that paper. A payment with no paper behind it
+     opens his own mail app with the letter ready - as "Text him the link"
+     opens his messages. */
+  function chgPaperId() { return CHG.doc || (CHG.ins && CHG.ins.id) || (CHG.inv && CHG.inv.id) || ''; }
+  function chgPaperShare() {
+    var id = chgPaperId();
+    if (!id) return Promise.resolve('');
+    return API.doc(id).then(function (d) { return (d && d.share_id) || ''; }, function () { return ''; });
+  }
+  function chgLinkLetter() {
+    var L = CHG.link || {}, CO = (window.IVR && window.IVR.CO) || {}, RUST = '#b3541e';
+    var call = CO.phone || '(314) 379-2871', sum = money(L.amount), url = L.url || '';
+    var street = String(CHG.addr || '').split(',')[0].trim();
+    /* the same lines his Square page shows: the work, a tip, the card fee */
+    var rows = chgLines().map(function (l, i) { return [i === 0 ? chgItemName() : l[0], l[1]]; });
+    function row(a, b, bold) {
+      return '<tr><td style="padding:6px 0;border-bottom:1px solid #eee;' + (bold ? 'font-weight:bold;' : '') + '">' + esc(a) + '</td>' +
+        '<td style="padding:6px 0 6px 12px;border-bottom:1px solid #eee;text-align:right;white-space:nowrap;' +
+        (bold ? 'font-weight:bold;color:' + RUST + ';' : '') + '">' + esc(b) + '</td></tr>';
+    }
+    var h = '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1c1917;max-width:580px">' +
+      '<p style="margin:0 0 10px">Hello ' + esc(firstName(CHG.cust)) + ',</p>' +
+      '<p style="margin:0 0 12px">Here is your secure payment link from AIO Pro Chimney' +
+        (CHG.addr ? ' for the work at ' + esc(CHG.addr) : '') + '.</p>' +
+      '<table role="presentation" style="border-collapse:collapse;width:100%;max-width:520px;margin:4px 0 4px">';
+    rows.forEach(function (r) { h += row(r[0], money(r[1]), rows.length === 1); });
+    if (rows.length > 1) h += row('Total', sum, true);
+    h += '</table>' +
+      '<div style="margin:22px 0 6px"><a href="' + esc(url) + '" style="display:inline-block;padding:13px 22px;' +
+        'border-radius:8px;font-weight:bold;text-decoration:none;font-family:Arial,sans-serif;font-size:15px;' +
+        'background:' + RUST + ';color:#ffffff;border:2px solid ' + RUST + '">Pay ' + esc(sum) + ' securely</a></div>' +
+      '<p style="margin:14px 0 10px">The button opens a secure payment page run by Square. Any question at all, ' +
+        'just reply to this email or call or text ' + esc(call) + '.</p>' +
+      '<p style="margin:22px 0 0;color:#57534e;font-size:13px;line-height:1.5">Respectfully,<br>' +
+        '<b style="color:#1c1917;font-size:15px">' + esc(CO.owner || 'Refael Maman') + '</b><br>' +
+        'Owner · ' + esc(CO.legal || 'AIOPRO LLC') + ' (' + esc(CO.name || 'AIO Pro Chimney') + ')<br>' +
+        esc([call, CO.email, CO.web].filter(Boolean).join(' · ')) + '<br>' +
+        (CO.addr ? esc(CO.addr) + '<br>' : '') + esc(CO.creds || '') + '</p></div>';
+    var text = 'Hello ' + firstName(CHG.cust) + ',\n\nHere is your secure payment link from AIO Pro Chimney for ' + sum + ':\n' + url +
+      '\n\nAny question at all, call or text ' + call + '.\n\n' + (CO.owner || 'Refael Maman') + '\n' + (CO.name || 'AIO Pro Chimney');
+    return { subject: 'Your Secure Payment Link' + (street ? ' — ' + street : ''), html: h, text: text };
+  }
+  function chgLinkMail() {
+    chgRead();
+    var mine = CHG, to = String(mine.email || '').trim(), L = mine.link || {};
+    function say(t, bad) {
+      mine.mailSay = t; mine.mailBad = !!bad;
+      var n = document.getElementById('g_mailmsg');
+      if (n && CHG === mine) { n.textContent = t; n.className = 'ainote' + (bad ? ' bad' : ''); }
+      keepSave();
+    }
+    function btn(t, off) {
+      var b = document.querySelector('[data-act="chg-mail"]');
+      if (b && CHG === mine) { b.textContent = t; b.disabled = !!off; }
+    }
+    if (mine.mailBusy) return;
+    if (!mailOk(to)) {
+      say('Put his email address in first.', true);
+      var e0 = document.getElementById('g_email'); if (e0) e0.focus();
+      return;
+    }
+    if (!L.url) { say('There is no link to send yet.', true); return; }
+    var letter = chgLinkLetter();
+    function own() {            /* no paper of his behind it, or the company Gmail will not send for him */
+      say('Your mail app is opening with the letter ready. Press send there.');
+      location.href = 'mailto:' + to + '?subject=' + encodeURIComponent(letter.subject) + '&body=' + encodeURIComponent(letter.text);
+    }
+    mine.mailBusy = true; btn('Sending…', true); say('');
+    chgPaperShare().then(function (share) {
+      if (!share) { mine.mailBusy = false; btn('Email him the link', false); own(); return; }
+      return fetch(MAILER, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'send', v2: true, key: API.key(), id: share, kind: 'paylink', base: ivrBase(),
+                               to: to, subject: letter.subject, message: letter.text, html: letter.html, noPdf: true })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        mine.mailBusy = false;
+        if (j && j.ok) { mine.mailSent = true; btn('Email it again', false); say('Sent to ' + to + ' from the company Gmail.'); return; }
+        btn(mine.mailSent ? 'Email it again' : 'Email him the link', false);
+        if (/not allowed/i.test((j && j.error) || '')) { own(); return; }
+        say('Not sent: ' + ((j && j.error) || 'the mailer did not answer') + '.', true);
+      });
+    }).catch(function (e) {
+      mine.mailBusy = false; btn(mine.mailSent ? 'Email it again' : 'Email him the link', false);
+      say('Not sent: ' + ((e && e.message) || 'no signal') + '. Try again, or use “Send it another way”.', true);
+    });
+  }
+
   var chgPollT = null;
   function chgPoll(now) {
     clearTimeout(chgPollT);
@@ -6510,7 +6619,10 @@
       else if (a === 'chg-back') chgBack();
       else if (a === 'chg-goto') { chgRead(); CHG.msg = ''; CHG.step = act.getAttribute('data-s'); chgShow(); window.scrollTo(0, 0); }
       else if (a === 'chg-go') chgGo();
-      else if (a === 'chg-tapok') chgPaid({});
+      else if (a === 'chg-tapok') {
+        /* nothing came back from Square to say so: he says so himself, once, on purpose */
+        if (confirm('Record ' + money(CHG.tapAmt || chgCharge()) + ' as taken on the card in the Square app?')) chgPaid({});
+      }
       else if (a === 'chg-resave') { chgRead(); chgSave(); chgShow(); }
       else if (a === 'chg-finish') {
         chgRead();
@@ -6527,6 +6639,7 @@
         location.href = 'sms:' + tel(CHG.phone) + '?&body=' + encodeURIComponent(chgLinkText());
       }
       else if (a === 'chg-share') { chgRead(); try { navigator.share({ text: chgLinkText() }).catch(function () {}); } catch (e) {} }
+      else if (a === 'chg-mail') chgLinkMail();
       else if (a === 'chg-copy') {
         var cu = (CHG.link || {}).url || '';
         if (navigator.clipboard) navigator.clipboard.writeText(cu).then(function () { act.textContent = 'Copied'; }, function () { prompt('Copy this:', cu); });
