@@ -128,11 +128,15 @@
     if (!(jobTotal > 0)) jobTotal = v.paidWork;
     v.jobTotal = jobTotal;
     v.balance = Math.max(0, r2(jobTotal - v.paidWork));
-    v.full = v.balance < 0.005;
+    /* nothing received yet: it is an invoice, and not yet a receipt for anything.
+       Its date is the day it was written - the day the estimate was signed. */
+    v.unpaid = !v.payments.length;
+    v.full = !v.unpaid && v.balance < 0.005;
     v.last = v.payments.length ? v.payments[v.payments.length - 1] : null;
-    v.date = v.last ? v.last.on : '';
-    v.status = v.full ? 'PAID IN FULL' : (v.payments.length > 1 ? 'PAYMENT RECEIVED' : 'DEPOSIT RECEIVED');
-    v.kind = 'Invoice & Receipt';
+    v.date = v.last ? v.last.on : String(pl.issued || '');
+    v.status = v.unpaid ? 'AWAITING PAYMENT'
+      : (v.full ? 'PAID IN FULL' : (v.payments.length > 1 ? 'PAYMENT RECEIVED' : 'DEPOSIT RECEIVED'));
+    v.kind = v.unpaid ? 'Invoice' : 'Invoice & Receipt';
     /* the estimate the work was agreed on travels with the paper */
     var e = pl.est || null, sh = String((e && e.share) || '').trim();
     v.est = /^[a-z0-9]{6,40}$/.test(sh) ? {
@@ -166,6 +170,7 @@
   }
 
   function subject(v) {
+    if (v.unpaid) return 'Your invoice from ' + CO.name + (v.number ? ' — ' + v.number : '');
     return 'Your invoice & receipt from ' + CO.name +
       (v.number ? ' — ' + v.number : '') +
       (v.full ? ' (paid in full)' : ' (deposit received)');
@@ -174,7 +179,12 @@
   /* the sentence that says what just happened */
   function said(v) {
     var p = v.last;
-    if (!p) return 'Thank you for choosing ' + CO.name + '.';
+    if (!p) {
+      /* nothing paid yet: what the paper is, and what is due on it */
+      var so = (v.est && v.est.signedOn) ? ' on ' + day(v.est.signedOn) : '';
+      return 'Here is your invoice for the work you approved' + so + '. No payment has been received yet' +
+        (v.balance > 0 ? '; the amount due is ' + money(v.balance) + '.' : '.');
+    }
     var how = ({ Card: ' by card', Cash: ' in cash', Check: ' by check', Zelle: ' by Zelle' })[p.method];
     if (how == null) how = p.method ? ' by ' + p.method : '';
     var when = p.on ? ' on ' + day(p.on) : '';
@@ -191,13 +201,13 @@
     var L = [];
     L.push('Hello ' + first(v.customer.name) + ',', '');
     L.push('Thank you for choosing ' + CO.name + '. ' + said(v), '');
-    L.push('INVOICE & RECEIPT' + (v.number ? ' ' + v.number : '') + (v.date ? ' - ' + day(v.date) : ''));
+    L.push((v.unpaid ? 'INVOICE' : 'INVOICE & RECEIPT') + (v.number ? ' ' + v.number : '') + (v.date ? ' - ' + day(v.date) : ''));
     if (v.customer.address) L.push('Property: ' + v.customer.address);
     L.push('');
     v.lines.forEach(function (l) { L.push(l.title + ': ' + (l.price ? money(l.price) : 'Included')); });
     L.push('Job total: ' + money(v.jobTotal), '');
     v.payments.forEach(function (p) { L.push(payLine(p) + ': ' + money(p.work)); });
-    L.push('Balance due: ' + money(v.balance));
+    L.push((v.unpaid ? 'Amount due: ' : 'Balance due: ') + money(v.balance));
     if (v.extras) {
       L.push('');
       if (v.last.tip > 0) L.push('Tip - thank you: ' + money(v.last.tip));
@@ -253,7 +263,8 @@
     }
 
     var pre = v.last ? (v.full ? 'Paid in full' : 'Deposit received') + ' \u2014 ' + money(v.last.charged) +
-      (v.last.on ? ' on ' + day(v.last.on) : '') + '. Thank you.' : '';
+      (v.last.on ? ' on ' + day(v.last.on) : '') + '. Thank you.'
+      : 'Your invoice' + (v.number ? ' ' + v.number : '') + ' \u2014 ' + money(v.balance) + ' due.';
     var h = '<div style="background:#f6f3ee;padding:22px 8px;' + FONT + '">' +
       '<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;' +
       'color:#f6f3ee">' + esc(pre) + '</div>' +
@@ -277,7 +288,7 @@
     /* what paper this is, and where it stands */
     var sc = v.full ? OKC : RUST;
     h += '<tr><td align="center" style="' + pad + 'padding-top:24px"><div style="' + FONT + 'font-size:19px;' +
-      'font-weight:bold;letter-spacing:2px;color:' + INK + '">INVOICE &amp; RECEIPT</div><div style="' + FONT +
+      'font-weight:bold;letter-spacing:2px;color:' + INK + '">' + (v.unpaid ? 'INVOICE' : 'INVOICE &amp; RECEIPT') + '</div><div style="' + FONT +
       'color:' + MUTED + ';font-size:13px;margin-top:4px">' + (v.number ? 'No. ' + esc(v.number) : '') +
       (v.number && v.date ? ' &middot; ' : '') + esc(day(v.date)) + '</div>' +
       '<div style="' + FONT + 'margin-top:14px;border:2px solid ' + sc + ';color:' + sc + ';font-weight:bold;' +
@@ -287,10 +298,11 @@
 
     h += '<tr><td style="' + pad + 'padding-top:18px;' + FONT + 'font-size:15px;line-height:1.55;color:' + INK + '">' +
       'Hello ' + esc(first(v.customer.name)) + ',<br><br>Thank you for choosing ' + esc(CO.name) + '. ' +
-      esc(said(v)) + ' This email is your invoice and your receipt in one' +
+      esc(said(v)) + (v.unpaid ? (o.pdf ? ' A PDF copy is attached for your records.' : '')
+      : ' This email is your invoice and your receipt in one' +
       (!o.pdf ? '.' : ((o.estPdf && v.est)
         ? '. The attached PDF holds both, followed by the estimate you ' + (v.est.signedOn ? 'signed' : 'were given') + '.'
-        : ', and a PDF copy is attached for your records.')) + '</td></tr>';
+        : ', and a PDF copy is attached for your records.'))) + '</td></tr>';
 
     h += '<tr><td style="' + pad + 'padding-top:18px"><table role="presentation" width="100%" cellpadding="0" ' +
       'cellspacing="0" style="border-collapse:collapse;border:1px solid ' + RULE + '">' +
@@ -314,11 +326,16 @@
       'background:' + SAND + ';padding:11px 10px;font-size:15.5px;font-weight:bold;color:' + INK +
       ';white-space:nowrap">' + esc(money(v.jobTotal)) + '</td></tr></table></td></tr>';
 
+    if (v.unpaid) {
+      /* nothing has been received: no list of payments, only what is due */
+      h += '<tr><td style="' + pad + 'padding-top:14px">' + bar('AMOUNT DUE', esc(money(v.balance)), RUST) + '</td></tr>';
+    } else {
     h += sec(v.payments.length > 1 ? 'PAYMENTS RECEIVED' : 'PAYMENT RECEIVED');
     h += '<tr><td style="' + pad + '"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" ' +
       'style="border-collapse:collapse">';
     v.payments.forEach(function (p) { h += row(esc(payLine(p)), esc(money(p.work))); });
     h += '</table>' + bar(v.full ? 'BALANCE DUE' : 'BALANCE DUE ON COMPLETION', esc(money(v.balance)), RUST) + '</td></tr>';
+    }
 
     if (v.extras) {
       var p = v.last;
@@ -351,13 +368,14 @@
         ';color:' + (solid ? '#ffffff' : RUST) + ';border:2px solid ' + RUST + '">' + label + '</a>';
     }
     h += '<tr><td align="center" style="' + pad + 'padding-top:26px">' +
-      btn(link, eu ? 'View the invoice &amp; receipt' : 'View or print it', true) +
+      btn(link, eu ? (v.unpaid ? 'View the invoice' : 'View the invoice &amp; receipt') : 'View or print it', true) +
       (eu ? btn(eu, v.est.signedOn ? 'View the signed estimate' : 'View the estimate', false) : '') + '</td></tr>';
 
     h += '<tr><td style="' + pad + 'padding-top:20px;' + FONT + 'font-size:13px;line-height:1.55;color:#5f5953">' +
       (v.full
         ? 'Please keep this for your records. Any warranty on the work runs from the date above.'
-        : 'Please keep this for your records. We will send the updated invoice when the balance is paid.') +
+        : (v.unpaid ? 'Please keep this for your records. We will send the updated invoice when a payment is received.'
+          : 'Please keep this for your records. We will send the updated invoice when the balance is paid.')) +
       ' Any question at all, reply to this email or call or text ' + esc(CO.phone) + '.</td></tr>';
 
     h += '<tr><td style="' + pad + 'padding-top:20px;padding-bottom:26px;' + FONT + 'color:#57534e;font-size:13px;' +

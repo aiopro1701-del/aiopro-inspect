@@ -3105,6 +3105,13 @@
     var w = estWhere(d);
     if (d.kind === 'receipt') w = d.sent_at ? { cls: 'ok', txt: 'sent' } : { cls: 'quiet', txt: 'not sent' };
     var money = (d.total && Number(d.total) > 0) ? estMoney(d.total) : '';
+    /* An invoice nothing has been paid on yet - the one written when the
+       estimate was signed. It shows what the job comes to, and that it waits. */
+    var unpaid = d.kind === 'receipt' && d.unpaid === true;
+    if (unpaid) {
+      w = { cls: 'warn', txt: 'not paid yet' };
+      money = Number(d.job_total) > 0 ? estMoney(d.job_total) : '';
+    }
     var st = String(d.status || '');
     if (st === 'booked') w = { cls: 'warn', txt: 'open job' };
     /* An estimate can become an open job from right here: take the deposit. */
@@ -3121,7 +3128,7 @@
       '<div class="row"><div class="grow">' +
         '<div class="t ellipsis">' + esc(d.customer || d.number || 'Document') + '</div>' +
         '<div class="s ellipsis">' + esc(d.address || '') + '</div>' +
-        '<div class="tl-meta">' + esc(KIND_NAME[d.kind] || d.kind || '') +
+        '<div class="tl-meta">' + esc(unpaid ? 'Invoice' : (KIND_NAME[d.kind] || d.kind || '')) +
           (d.number ? ' · ' + esc(d.number) : '') +
           (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
       '</div>' +

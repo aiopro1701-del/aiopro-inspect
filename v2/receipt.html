@@ -98,7 +98,7 @@ a.btn{text-decoration:none;line-height:1.35}
   <div id="root" class="pad"><div class="center">Loading your invoice&hellip;</div></div>
 </div>
 <script src="config.js?v=202612040310"></script>
-<script src="ivr.js?v=202612040310"></script>
+<script src="ivr.js?v=202612061000"></script>
 <script>
 (function () {
   'use strict';
@@ -146,9 +146,9 @@ a.btn{text-decoration:none;line-height:1.35}
     var no = doc.number || pl.no || '';
     if (window.docNo) no = window.docNo('receipt', no);
     var v = IV.view(pl, no);
-    document.title = 'Invoice & receipt' + (v.number ? ' ' + v.number : '') + ' — AIO Pro Chimney';
+    document.title = (v.unpaid ? 'Invoice' : 'Invoice & receipt') + (v.number ? ' ' + v.number : '') + ' — AIO Pro Chimney';
 
-    var h = '<h1>Invoice &amp; Receipt</h1>' +
+    var h = '<h1>' + (v.unpaid ? 'Invoice' : 'Invoice &amp; Receipt') + '</h1>' +
       '<div class="under">' + [v.number ? 'No. ' + esc(v.number) : '', esc(IV.day(v.date))].filter(Boolean).join(' &middot; ') + '</div>' +
       '<div class="stamp' + (v.full ? ' ok' : '') + '">' + (v.full ? '&#10003;&nbsp; ' : '') + esc(v.status) +
         (v.full ? '' : ' &middot; BALANCE ' + esc(IV.money(v.balance))) + '</div>';
@@ -172,10 +172,15 @@ a.btn{text-decoration:none;line-height:1.35}
     });
     h += '<div class="sum"><span>Job total</span><span>' + esc(IV.money(v.jobTotal)) + '</span></div>';
 
-    h += '<div class="sec">' + (v.payments.length > 1 ? 'Payments received' : 'Payment received') + '</div>';
-    v.payments.forEach(function (p) { h += row(esc(IV.payLine(p)), esc(IV.money(p.work)), 'plain'); });
-    h += '<div class="bar"><span class="l">' + (v.full ? 'BALANCE DUE' : 'BALANCE DUE ON COMPLETION') +
-      '</span><span class="r">' + esc(IV.money(v.balance)) + '</span></div>';
+    if (v.unpaid) {
+      /* nothing has been received yet: no list of payments, only what is due */
+      h += '<div class="bar"><span class="l">AMOUNT DUE</span><span class="r">' + esc(IV.money(v.balance)) + '</span></div>';
+    } else {
+      h += '<div class="sec">' + (v.payments.length > 1 ? 'Payments received' : 'Payment received') + '</div>';
+      v.payments.forEach(function (p) { h += row(esc(IV.payLine(p)), esc(IV.money(p.work)), 'plain'); });
+      h += '<div class="bar"><span class="l">' + (v.full ? 'BALANCE DUE' : 'BALANCE DUE ON COMPLETION') +
+        '</span><span class="r">' + esc(IV.money(v.balance)) + '</span></div>';
+    }
 
     if (v.extras) {
       var p = v.last;
@@ -201,7 +206,8 @@ a.btn{text-decoration:none;line-height:1.35}
 
     h += '<p class="note">' + (v.full
       ? 'Please keep this for your records. Any warranty on the work runs from the date above.'
-      : 'Please keep this for your records. We will send the updated invoice when the balance is paid.') +
+      : (v.unpaid ? 'Please keep this for your records. We will send the updated invoice when a payment is received.'
+        : 'Please keep this for your records. We will send the updated invoice when the balance is paid.')) +
       ' Any question at all, call or text ' + esc(IV.CO.phone) + '.</p>';
 
     h += '<div class="sig">Respectfully,<br><b>' + esc(IV.CO.owner) + '</b><br>Owner &middot; ' +

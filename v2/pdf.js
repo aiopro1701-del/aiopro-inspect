@@ -614,7 +614,7 @@
     draw(RUST, 1.6); doc.line(M, y, PW - M, y); y += 26;
 
     /* What it is and where it stands */
-    centered('INVOICE & RECEIPT', y, 16, INK, true, 1.6); y += 15;
+    centered(v.unpaid ? 'INVOICE' : 'INVOICE & RECEIPT', y, 16, INK, true, 1.6); y += 15;
     var under = [v.number ? 'No. ' + v.number : '', IV.day(v.date)].filter(Boolean).join('  ·  ');
     if (under) { centered(safe(under), y, 9.5, MUTED, false); y += 12; }
     var sc = v.full ? GOOD : RUST;
@@ -636,7 +636,7 @@
       ['BILLED TO', cu.name, 'INVOICE NO.', v.number],
       ['PHONE', cu.phone, 'DATE', IV.day(v.date)],
       ['EMAIL', cu.email, 'ESTIMATE NO.', v.estimate],
-      ['PROPERTY', cu.address, 'RECEIVED BY', v.by]
+      ['PROPERTY', cu.address, v.unpaid ? '' : 'RECEIVED BY', v.by]
     ].filter(function (r) { return String(r[1] || '').trim() || String(r[3] || '').trim(); });
     var cw = [78, 186, 92, W - 78 - 186 - 92];
     grid.forEach(function (row) {
@@ -713,12 +713,12 @@
     function balance(x, w, yy) {
       fill(RUST); doc.rect(x, yy, w, 24, 'F');
       doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold').setFontSize(w < 300 ? 8.6 : 10.5);
-      doc.text(v.full ? 'BALANCE DUE' : 'BALANCE DUE ON COMPLETION', x + 9, yy + 15.5, { charSpace: w < 300 ? 0.4 : 0.8 });
+      doc.text(v.unpaid ? 'AMOUNT DUE' : (v.full ? 'BALANCE DUE' : 'BALANCE DUE ON COMPLETION'), x + 9, yy + 15.5, { charSpace: w < 300 ? 0.4 : 0.8 });
       doc.setFontSize(13); doc.text(IV.money(v.balance), x + w - 9, yy + 16.5, { align: 'right' });
     }
 
     var payTitle = v.payments.length > 1 ? 'Payments received' : 'Payment received';
-    var hL = 16 + v.payments.length * 18 + 4 + 24;
+    var hL = v.unpaid ? 14 + 24 : 16 + v.payments.length * 18 + 4 + 24;
     var lp = v.last, gap = 16, cwL = (W - gap) / 2, xR = M + cwL + gap;
     var rowsR = v.extras ? 2 + (lp.tip > 0 ? 1 : 0) + (lp.fee > 0 ? 1 : 0) : 0, hR = 16 + rowsR * 18;
 
@@ -728,7 +728,8 @@
     doc.setFont('helvetica', 'normal').setFontSize(9);
     var closing = doc.splitTextToSize((v.full
       ? 'Please keep this for your records. Any warranty on the work runs from the date above.'
-      : 'Please keep this for your records. We will send the updated invoice when the balance is paid.') +
+      : (v.unpaid ? 'Please keep this for your records. We will send the updated invoice when a payment is received.'
+        : 'Please keep this for your records. We will send the updated invoice when the balance is paid.')) +
       (EST ? ' The estimate you ' + (EST.signed ? 'signed' : 'were given') +
         (EST.e.no ? ' (' + safe(EST.e.no) + ')' : '') + ' follows this page.' : '') +
       ' Any question at all, call or text ' + IV.CO.phone.replace(/ /g, '\u00a0') + '.', W);
@@ -749,6 +750,9 @@
       if (lp.fee > 0) { line(xR, cwL, yr, 'Card processing fee', IV.money(lp.fee)); yr += 18; }
       line(xR, cwL, yr, IV.chargedLabel(lp), IV.money(lp.charged), { bold: true, rust: true }); yr += 18;
       y = Math.max(yl, yr);
+    } else if (v.unpaid) {
+      /* nothing has been received yet: no list of payments, only what is due */
+      ens(40); y += 14; balance(M, W, y); y += 24;
     } else {
       sec(payTitle, hL - 16);
       v.payments.forEach(function (p) { ens(20); line(M, W, y, IV.payLine(p), IV.money(p.work)); y += 18; });
@@ -783,7 +787,7 @@
       doc.setPage(pg);
       doc.setFont('helvetica', 'normal').setFontSize(7.5); ink(MUTED);
       doc.text(company + '  ·  ' + (pg <= mine
-          ? 'Invoice & receipt ' + safe(v.number)
+          ? (v.unpaid ? 'Invoice ' : 'Invoice & receipt ') + safe(v.number)
           : 'Estimate ' + safe(EST.e.no || '') + (EST.signed ? '  ·  signed copy' : '')) +
         '  ·  Page ' + pg + ' of ' + pages, PW / 2, PH - 24, { align: 'center' });
     }
