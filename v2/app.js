@@ -88,12 +88,22 @@
     titleEl.textContent = tmrw ? 'Tomorrow' : (office ? 'Today' : 'My day');
     loading(tmrw ? 'tomorrow' : 'your day');
     var d = tmrw ? addDays(today(), 1) : today();
-    var work = [API.jobs(d, d)];
+    /* Today's page also carries the next day that has work on it. A man who
+       opens the app the evening before sees tomorrow's stops under today -
+       nothing to find, nothing to tap. */
+    var work = [API.jobs(d, tmrw ? d : addDays(d, 7))];
     if (office) work.push(API.reviewQueue().catch(function () { return []; }));
     if (office) work.push(API.waStatus ? API.waStatus().catch(function () { return null; }) : Promise.resolve(null));
 
     Promise.all(work).then(function (r) {
-      var jobs = r[0] || [], review = r[1] || [];
+      var all = r[0] || [], review = r[1] || [];
+      var dayOf = function (j) { return String(j.scheduled_day || d).slice(0, 10); };
+      var jobs = all.filter(function (j) { return dayOf(j) === d; });
+      var nd = '', next = [];
+      if (!tmrw) {
+        all.forEach(function (j) { var sd = dayOf(j); if (sd > d && (!nd || sd < nd)) nd = sd; });
+        if (nd) next = all.filter(function (j) { return dayOf(j) === nd; });
+      }
       var html = '';
       var waN = office && r[2] ? Number(r[2].pending || 0) : 0;
       var waSrv = office && r[2] && r[2].relay_pending ? 1 : 0;
@@ -121,12 +131,24 @@
               '<div class="dh-n">' + jobs.length + (jobs.length === 1 ? ' job' : ' jobs') + '</div></div>';
 
       if (!jobs.length) {
-        html += '<div class="empty">' + (tmrw ? 'Nothing booked for tomorrow yet.' : 'Nothing booked for today.') + '</div>';
+        html += '<div class="empty' + (next.length ? ' small' : '') + '">' +
+          (tmrw ? 'Nothing booked for tomorrow yet.' : 'Nothing booked for today.') + '</div>';
       } else {
         html += '<div class="swipe">';
         jobs.forEach(function (j, i) { html += swipeCard(j, i + 1, jobs.length); });
         html += '</div>';
         html += '<div class="swipehint">Swipe for the next stop &middot; tap a stop to open it</div>';
+      }
+
+      /* the next day with work on it, right under today */
+      if (next.length) {
+        html += '<div class="nd-tag">' + (nd === addDays(d, 1) ? 'Tomorrow' : 'Coming up') + '</div>' +
+          '<div class="dayhead nd-head"><div class="dh-day">' + esc(pretty(nd)) + '</div>' +
+          '<div class="dh-n">' + next.length + (next.length === 1 ? ' job' : ' jobs') + '</div></div>' +
+          '<div class="swipe">';
+        next.forEach(function (j, i) { html += swipeCard(j, i + 1, next.length); });
+        html += '</div>' +
+          '<div class="swipehint">Swipe for the next stop &middot; tap a stop to open it</div>';
       }
 
       /* The day screen offers only what he can actually do standing outside a
@@ -988,6 +1010,8 @@
                  API.closings(from, to).catch(function () { return []; })])
       .then(function (r) {
         var s = r[0] || {}, lines = r[1] || [];
+        var byId = {};
+        (r[2] || []).forEach(function (c) { byId[c.id] = c; });
         var rest = (r[2] || []).filter(function (c) {
           return c.status !== 'paid' && (!me || c.tech_id === me);
         });
@@ -1003,19 +1027,24 @@
           '<div><span>Commission</span><span class="money">' + money(s.commission) + '</span></div>' +
           '<div><span>Tips</span><span class="money">' + money(s.tips) + '</span></div>' +
           '<div><span>Parts you paid for</span><span class="money">' + money(s.his_parts) + '</span></div>' +
+          (Number(s.bonus) ? '<div><span>Review bonus</span><span class="money">' + money(s.bonus) + '</span></div>' : '') +
           '<div><span>Earned</span><span class="money">' + money(s.earned) + '</span></div>' +
           '<div><span>Cash you are holding</span><span class="money">-' + money(s.cash_held) + '</span></div>' +
           '<div class="total"><span>To hand you</span><span class="money">' + money(s.to_hand) + '</span></div>' +
+          (s.paid ? '<div class="paidline"><span>Paid' + (s.paid.day ? ' &middot; ' + esc(pretty(String(s.paid.day).slice(0, 10))) : '') +
+            '</span><span class="money">' + money(s.paid.amount) + '</span></div>' : '') +
           '</div></div>';
         html += '<div class="hd">The jobs behind it</div>';
         if (!lines.length) html += '<div class="empty">' + (PAY.off === 0
           ? 'Nothing closed this week yet.' : 'Nothing was closed that week.') + '</div>';
         lines.forEach(function (l) {
+          var rb = byId[l.closing_id] ? Number(byId[l.closing_id].review_bonus) || 0 : 0;
           html += '<div class="card"><div class="row"><div class="grow">' +
             '<div class="t ellipsis">' + esc(l.customer || '(no name)') + '</div>' +
             '<div class="s">' + esc(pretty(l.day)) + ' &middot; ' + money(l.collected) +
             ' &middot; ' + Math.round(Number(l.rate) * 100) + '%' +
-            (Number(l.tip) ? ' &middot; tip ' + money(l.tip) : '') + '</div></div>' +
+            (Number(l.tip) ? ' &middot; tip ' + money(l.tip) : '') +
+            (rb ? ' &middot; review&nbsp;' + money(rb) : '') + '</div></div>' +
             '<div class="money">' + money(l.his_share) + '</div></div></div>';
         });
         var deps = rest.filter(function (c) { return c.status === 'deposit'; });

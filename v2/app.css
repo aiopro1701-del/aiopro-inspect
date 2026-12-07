@@ -682,3 +682,9 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 .ssig{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-top:10px;
   padding-top:10px;border-top:1px solid var(--line);font-size:14px}
 .ssig span{color:var(--muted)}
+
+/* ---- the next day with work, under today (build 202612070020) ---- */
+.nd-tag{margin:26px 0 -14px;font-size:.74rem;font-weight:800;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--good)}
+/* ---- the weekly report: the week when it was paid ---- */
+.sum div.paidline{border-bottom:0;color:var(--good);font-weight:800;padding-top:2px}
