@@ -5927,7 +5927,8 @@
                   answer: 'Answer', forward: 'Pass it on', customer: 'To the customer',
                   file_closing: 'Closed in WhatsApp', notice: 'Heads up' };
   var WA_GROUP_KIND = [['unknown', 'Not set'], ['dispatch', 'A dispatch company'], ['crew_board', 'A technician’s jobs board'],
-                       ['crew_closings', 'A technician’s closings'], ['owner_board', 'My own board'], ['office', 'The office'],
+                       ['crew_closings', 'A technician’s closings'], ['crew_open', 'A technician’s open jobs'],
+                       ['owner_board', 'My own board'], ['office', 'The office'],
                        ['sub', 'A subcontractor'], ['calls_booked', 'Calls: jobs booked on the phone'],
                        ['calls_callback', 'Calls: customers to call back'], ['calls_update', 'Calls: updates and calls coming in'],
                        ['ignore', 'Leave it alone']];
@@ -6135,7 +6136,7 @@
       var groups = r[0] || [], crew = (r[1] || []).filter(function (p) { return p.role !== 'office'; });
       var html = '<div class="card"><div class="s">The bot reads a group only if you switch reading on, and writes in it only ' +
         'if you switch writing on. In the three calls groups it then posts what comes from phone calls on its own; ' +
-        'everywhere else it posts only what you approved. Every other chat is left alone.</div></div>';
+        'everywhere else it posts what you approved, and what you told it to send on its own. Every other chat is left alone.</div></div>';
       if (!groups.length) html += '<div class="empty">No groups yet. They show up here once the bot’s number is added to them.</div>';
       groups.forEach(function (g) {
         html += '<div class="card wag" data-g="' + esc(g.id) + '"><div class="t">' + esc(g.name || 'A group with no name') + '</div>' +
