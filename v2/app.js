@@ -4766,11 +4766,6 @@
       return '<button data-act="ph-tab" data-k="' + x[0] + '"' + (PH.tab === x[0] ? ' class="on"' : '') + '>' + x[1] + '</button>';
     }).join('') + '</div>';
   }
-  function phNotLive() {
-    return '<div class="card warn-note"><b>The phone is not live yet.</b>' +
-      '<div class="s">Do not use this screen for customers yet. Keep calling and texting from your own phone ' +
-      'until the business number is switched on.</div></div>';
-  }
   function phOn(what) {
     return state.tab === 'inbox' && PH.tab === what && !PH.thread && !PH.card && !PH.compose;
   }
@@ -5097,7 +5092,7 @@
     if (!rows.length) {
       h += '<div class="empty">No calls yet.<div class="s" style="margin-top:8px">' +
         (window.AS_PERSON ? 'What he dials from his own phone stays on his phone.'
-          : 'Every call you make from this app is kept here. Calls on the business number join them when that number is switched on.') +
+          : 'Every call you make from this app is kept here, and so are the calls from your customers to the business number.') +
         '</div></div>';
     } else {
       h += '<div class="plist">';
@@ -5206,7 +5201,7 @@
   function msgsDraw() {
     var rows = PH.threads || [], waiting = (PH.sched || []).slice()
       .sort(function (x, y) { return String(x.send_at).localeCompare(String(y.send_at)); });
-    var h = phTabs() + phNotLive() +
+    var h = phTabs() +
       '<button class="btn primary" data-act="ph-new">New message</button>';
     if (waiting.length) {
       h += '<div class="hd">Scheduled</div><div class="plist">';
