@@ -1181,8 +1181,11 @@
     if (CHG.kind === 'job' && !CHG.cust && !CHG.addr) same = false;
     if (!same) return;
     CHG.job = { id: j.id, co: j.source_company || '' };
-    CHG.det.src = j.source_company ? 'supplier' : 'aio';
+    /* an open job keeps the source it was sold under; a new closing takes the ticket's */
+    if (!e) CHG.det.src = j.source_company ? 'supplier' : 'aio';
     CHG.srcAuto = true;
+    /* the closing belongs to the man whose stop it is, whoever holds the phone */
+    if (!e && j.assigned_to && (role() === 'owner' || role() === 'office')) CHG.person = j.assigned_to;
     if (!CHG.what && CHG.kind === 'job') CHG.what = ticketWhat(j.title);
   }
 
@@ -1207,6 +1210,32 @@
     Object.keys(carry || {}).forEach(function (k) { if (carry[k] != null && carry[k] !== '') o[k] = carry[k]; });
     chgNew(o);
     chgShow();
+  }
+
+  /* The street line of an address, written one way: "5028 Baldcypress Court,
+     St. Louis" and "5028 baldcypress ct, Saint Louis, MO 63128" are one house. */
+  var STREET = { drive: 'dr', court: 'ct', road: 'rd', street: 'st', avenue: 'ave', lane: 'ln', place: 'pl',
+                 boulevard: 'blvd', circle: 'cir', trail: 'trl', parkway: 'pkwy', terrace: 'ter', highway: 'hwy',
+                 north: 'n', south: 's', east: 'e', west: 'w' };
+  function streetKey(s) {
+    return String(s || '').split(',')[0].toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      .split(' ').map(function (w) { return STREET[w] || w; }).join(' ');
+  }
+  /* The open job behind the stop he is standing on: his own, at the same
+     house, taken on an earlier day. Exactly one, or none - two open jobs at
+     one address is for him to choose under Open jobs, not for the app to guess. */
+  function jobOpenJob(j) {
+    var key = streetKey(j && j.address);
+    if (!j || !/^\d+ \S/.test(key)) return Promise.resolve(null);
+    var who = j.assigned_to || window.AS_PERSON || ((state.me && state.me.person_id) || '');
+    var day = today();
+    return API.closings().then(function (cl) {
+      var hit = (cl || []).filter(function (c) {
+        return c.status === 'deposit' && streetKey(c.address) === key && (!who || c.tech_id === who) &&
+               String(c.day || '').slice(0, 10) < day;
+      });
+      return hit.length === 1 ? hit[0] : null;
+    }).catch(function () { return null; });
   }
 
   /* A job closed on the spot, with no paper behind it. */
@@ -1697,6 +1726,18 @@
         '<label class="f"><span>What was done \u00b7 it goes on his invoice</span><input id="g_what" type="text" ' +
           'placeholder="Chimney sweep and inspection" value="' + esc(CHG.what || '') + '"></label></div>';
     } else h += chgWho();
+    if (CHG.viaStop && CHG.edit && before > 0) {
+      h += '<div class="card good-note stopnote"><b>This stop is your open job from ' +
+        esc(pretty(String(CHG.edit.day || '').slice(0, 10))) + '.</b>' +
+        '<div class="s">' + money(before) + ' is already in' + (CHG.beforeWay ? ' (' + esc(CHG.beforeWay) + ')' : '') +
+        '. What he pays now finishes that same job.</div>' +
+        '<button class="lnk" data-act="job-close-new">Not that job &middot; close this visit on its own</button></div>';
+    } else if (CHG.viaStop && CHG.edit) {
+      h += '<div class="card good-note stopnote"><b>This stop is your open job from ' +
+        esc(pretty(String(CHG.edit.day || '').slice(0, 10))) + '.</b>' +
+        '<div class="s">Nothing is in on it yet. What he pays now goes on that same job.</div>' +
+        '<button class="lnk" data-act="job-close-new">Not that job &middot; close this visit on its own</button></div>';
+    }
 
     if (itz) {
       /* the price of the job is what its items add up to */
@@ -2361,6 +2402,7 @@
       if (ed.tech_id) o.person_id = ed.tech_id;
       if (ed.customer_id) o.customer_id = ed.customer_id;
       if (ed.job_id) o.job_id = ed.job_id;
+      else if (CHG.viaStop && CHG.job && CHG.job.id) o.job_id = CHG.job.id;
       if (ed.pay_rate != null && ed.pay_rate !== '') o.pay_rate = ed.pay_rate;
       o.sub_amount = ed.sub_amount || 0;
     } else {
@@ -6398,8 +6440,20 @@
       estimateForm(estDraft);
     }
     else if (a === 'job-close') {
-      var jc = jobCustomer();
-      closingForm({ cust: jc.name, addr: jc.address, phone: jc.phone });
+      /* A stop on a job he already took a deposit on is that same job. Closing
+         it carries on from the open job - what was sold, what is in, what is
+         left - and does not start a second closing beside it. */
+      var jc = jobCustomer(), jcJob = state.onJob;
+      loading('this job');
+      jobOpenJob(jcJob).then(function (row) {
+        if (state.onJob !== jcJob) return;              /* he has moved on meanwhile */
+        if (row) openClose(row, { phone: jc.phone, viaStop: true });
+        else closingForm({ cust: jc.name, addr: jc.address, phone: jc.phone });
+      });
+    }
+    else if (a === 'job-close-new') {
+      var jn = jobCustomer();
+      closingForm({ cust: jn.name, addr: jn.address, phone: jn.phone });
     }
     else if (a === 'chase-cold') chaseCold();
     else if (a === 'say') { sayClose(); saySheet(act.getAttribute('data-job')); }

@@ -688,3 +688,7 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
   text-transform:uppercase;color:var(--good)}
 /* ---- the weekly report: the week when it was paid ---- */
 .sum div.paidline{border-bottom:0;color:var(--good);font-weight:800;padding-top:2px}
+/* ---- closing a stop that is the return visit of an open job (build 202612070100) ---- */
+.stopnote{margin-bottom:12px}
+.stopnote .s{margin-top:4px}
+.stopnote .lnk{margin-top:10px;display:inline-block;padding:0}
