@@ -108,6 +108,8 @@
 
     brand: function () { return rpc('brand_get', { p_key: deviceKey() }); },
     saveBrand: function (b) { return rpc('brand_put', { p_key: deviceKey(), p_b: b }); },
+    /* the look the owner chose for every phone of the business */
+    saveSkin: function (k) { return rpc('theme_put', { p_key: deviceKey(), p_skin: k }); },
 
     crewAdmin: function () { return rpc('crew_admin', { p_key: deviceKey() }); },
     issueKey: function (person, label) { return rpc('key_issue', { p_key: deviceKey(), p_person: person, p_label: label || null }); },

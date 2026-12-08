@@ -739,3 +739,36 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 .btn.additem:active{opacity:.6}
 .gi_sn{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gi_sd{display:block;font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+
+/* ---- build 202612080120: ten looks for the whole business. The owner picks one (More > Colours of
+   the app) and every phone wears it. With no look chosen none of this applies. An ordinary button takes
+   the look's own tint and border, so it reads as a button; the kinds of button keep their own rules. ---- */
+:root[data-skin="classic"],.skinprev[data-skin="classic"]{--bg:#ffffff;--card:#ffffff;--ink:#0f1a14;--muted:#5f6b64;--line:#e3e9e5;--soft:#f4f8f5;--green:#0a7d4a;--green-ink:#065f37;--green-wash:#e8f5ee;--gold:#a8761f;--red:#b3261e;--btn:#ffffff;--btn-ink:#0f1a14;--btn-line:#e3e9e5;--on:#ffffff;--good:#0a7d4a}
+:root[data-skin="fresh"],.skinprev[data-skin="fresh"]{--bg:#f4faf6;--card:#ffffff;--ink:#0f1a14;--muted:#55645c;--line:#d3e3d9;--soft:#e8f3ec;--green:#0f7a45;--green-ink:#0a5c33;--green-wash:#dff1e6;--gold:#a8761f;--red:#b3261e;--btn:#e2f3e9;--btn-ink:#0a5c33;--btn-line:#a6d4ba;--on:#ffffff;--good:#0f7a45}
+:root[data-skin="sky"],.skinprev[data-skin="sky"]{--bg:#f3f8fe;--card:#ffffff;--ink:#0f1b2d;--muted:#55647a;--line:#d4e1f1;--soft:#e7f0fb;--green:#1d5fd6;--green-ink:#1546a8;--green-wash:#e1ecfc;--gold:#a8761f;--red:#b3261e;--btn:#e3eefd;--btn-ink:#1546a8;--btn-line:#a9c6f5;--on:#ffffff;--good:#1d5fd6}
+:root[data-skin="ocean"],.skinprev[data-skin="ocean"]{--bg:#f1f9f9;--card:#ffffff;--ink:#0d1f22;--muted:#50666a;--line:#cde3e4;--soft:#e2f1f2;--green:#0c757b;--green-ink:#08595e;--green-wash:#d8eeef;--gold:#a8761f;--red:#b3261e;--btn:#dcf0f1;--btn-ink:#08595e;--btn-line:#9fd1d4;--on:#ffffff;--good:#0c757b}
+:root[data-skin="navy"],.skinprev[data-skin="navy"]{--bg:#f6f7fa;--card:#ffffff;--ink:#111827;--muted:#5a6374;--line:#dadee7;--soft:#eaedf4;--green:#1e3a8a;--green-ink:#1e3a8a;--green-wash:#e3e8f6;--gold:#a8761f;--red:#b3261e;--btn:#e5e9f6;--btn-ink:#1e3a8a;--btn-line:#aebbdf;--on:#ffffff;--good:#1e3a8a}
+:root[data-skin="bluegreen"],.skinprev[data-skin="bluegreen"]{--bg:#f5f9fc;--card:#ffffff;--ink:#0f1b2d;--muted:#55647a;--line:#d6e2ec;--soft:#e9f1f6;--green:#1d5fd6;--green-ink:#1546a8;--green-wash:#e1ecfc;--gold:#a8761f;--red:#b3261e;--btn:#e2f3e9;--btn-ink:#0a5c33;--btn-line:#a6d4ba;--on:#ffffff;--good:#0f7a45}
+:root[data-skin="graphite"],.skinprev[data-skin="graphite"]{--bg:#f2f3f5;--card:#ffffff;--ink:#111318;--muted:#585e69;--line:#d7dae0;--soft:#e6e8ec;--green:#2457d6;--green-ink:#1b44ab;--green-wash:#e2e9fb;--gold:#a8761f;--red:#b3261e;--btn:#ffffff;--btn-ink:#111318;--btn-line:#7b8493;--on:#ffffff;--good:#2457d6}
+:root[data-skin="sand"],.skinprev[data-skin="sand"]{--bg:#faf6ee;--card:#fffdf8;--ink:#1c1a15;--muted:#676152;--line:#e4dccb;--soft:#f0e9da;--green:#1b6e3c;--green-ink:#14522d;--green-wash:#e1f0e6;--gold:#a8761f;--red:#b3261e;--btn:#e6f1e8;--btn-ink:#14522d;--btn-line:#b1d1ba;--on:#ffffff;--good:#1b6e3c}
+:root[data-skin="midnight"],.skinprev[data-skin="midnight"]{--bg:#0b1220;--card:#121b2f;--ink:#e9eefb;--muted:#97a4bf;--line:#243353;--soft:#17223b;--green:#7fb0ff;--green-ink:#a9c8ff;--green-wash:#1a2a4a;--gold:#d2a257;--red:#e8827a;--btn:#1a2a4a;--btn-ink:#d3e2ff;--btn-line:#3a5688;--on:#0b1220;--good:#7fb0ff}
+:root[data-skin="classic-dark"],.skinprev[data-skin="classic-dark"]{--bg:#0d1511;--card:#131d18;--ink:#eef4f0;--muted:#95a39b;--line:#223029;--soft:#16211b;--green:#3fbb83;--green-ink:#3fbb83;--green-wash:#15291f;--gold:#d2a257;--red:#b3261e;--btn:#131d18;--btn-ink:#eef4f0;--btn-line:#223029;--on:#ffffff;--good:#3fbb83}
+:where(:root[data-skin]) .btn{background:var(--btn);color:var(--btn-ink);border-color:var(--btn-line)}
+:root[data-skin] .btn.primary,:root[data-skin] .btn.good,:root[data-skin] .paid-tick{color:var(--on)}
+:root[data-skin="graphite"] .btn{border-width:1.5px}
+.skins{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
+.skin{display:block;text-align:left;font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);
+  border-radius:16px;padding:8px;cursor:pointer;min-width:0}
+.skin.on{border-color:var(--green)}
+.skin:active{opacity:.7}
+.skinprev{display:block;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px;color:var(--ink)}
+.skinprev .sp-top{display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:800;margin-bottom:6px}
+.skinprev .sp-top i{width:14px;height:14px;border-radius:50%;background:var(--green)}
+.skinprev .sp-card{display:block;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 8px;margin-bottom:6px}
+.skinprev .sp-card b{display:block;font-size:12px}
+.skinprev .sp-card em{display:block;font-style:normal;font-size:10.5px;color:var(--muted)}
+.skinprev .sp-btn{display:block;text-align:center;font-size:12px;font-weight:700;border-radius:8px;padding:6px 0;
+  border:1px solid var(--btn-line);background:var(--btn);color:var(--btn-ink)}
+.skinprev .sp-btn.p{background:var(--green);border-color:var(--green);color:var(--on);margin-bottom:5px}
+.skin-n{display:block;font-weight:800;font-size:14px;margin:8px 2px 0}
+.skin-s{display:block;font-size:12px;color:var(--muted);margin:1px 2px 2px}

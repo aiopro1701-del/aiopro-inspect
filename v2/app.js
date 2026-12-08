@@ -1065,19 +1065,24 @@
         html += '<div class="hd">The jobs behind it</div>';
         if (!lines.length) html += '<div class="empty">' + (PAY.off === 0
           ? 'Nothing closed this week yet.' : 'Nothing was closed that week.') + '</div>';
+        var inPay = {};
         lines.forEach(function (l) {
           var rb = byId[l.closing_id] ? Number(byId[l.closing_id].review_bonus) || 0 : 0;
+          /* a cancelled job that kept money: he earns his share of what was kept */
+          var cx = !!(byId[l.closing_id] && byId[l.closing_id].status === 'cancelled');
+          inPay[l.closing_id] = true;
           html += '<div class="card"><div class="row"><div class="grow">' +
             '<div class="t ellipsis">' + esc(l.customer || '(no name)') + '</div>' +
-            '<div class="s">' + esc(pretty(l.day)) + ' &middot; ' + money(l.collected) +
+            '<div class="s">' + esc(pretty(l.day)) + ' &middot; ' +
+              (cx ? 'cancelled &middot; ' + money(l.collected) + ' kept' : money(l.collected)) +
             ' &middot; ' + Math.round(Number(l.rate) * 100) + '%' +
             (Number(l.tip) ? ' &middot; tip ' + money(l.tip) : '') +
             (rb ? ' &middot; review&nbsp;' + money(rb) : '') + '</div></div>' +
             '<div class="money">' + money(l.his_share) + '</div></div></div>';
         });
         var deps = rest.filter(function (c) { return c.status === 'deposit'; });
-        var kept = rest.filter(function (c) { return c.status === 'cancelled' && Number(c.collected) > 0; });
-        var none = rest.filter(function (c) { return c.status !== 'deposit' && kept.indexOf(c) < 0; });
+        var kept = rest.filter(function (c) { return c.status === 'cancelled' && Number(c.collected) > 0 && !inPay[c.id]; });
+        var none = rest.filter(function (c) { return c.status !== 'deposit' && kept.indexOf(c) < 0 && !inPay[c.id]; });
         if (deps.length) {
           html += '<div class="hd">Deposits taken &middot; still open</div>';
           deps.forEach(function (c) {
@@ -2762,23 +2767,53 @@
     return o;
   }
 
-  function chgSave(after) {
+  /* The closing is written down the moment the money is in. The office - and
+     the WhatsApp group - is told when he has finished the screen that follows:
+     "Save and finish", "Done", or walking out of it. Until then every save says
+     "pending" and the server keeps the closing to itself, so the group gets it
+     once, with the parts and his words on it, not before them. `last` is that
+     final save. (A closing nobody finishes is let go by the server after a
+     quarter of an hour, so none is ever swallowed.) */
+  function chgSave(after, last) {
     var docId = CHG.doc, full = CHG.mode === 'full', mine = CHG;
+    var o = chgPayload();
+    if (!last) o.pending = true;
     CHG.saving = true; CHG.saveErr = '';
     keepSave();
-    API.saveClosing(chgPayload()).then(function () {
-      mine.saving = false; mine.saved = true;
+    API.saveClosing(o).then(function () {
+      mine.saving = false; mine.saved = true; mine.held = !last; mine.heldPut = null;
       WORK.rows = null; WORK.open = null;
       if (docId && !mine.docDone) {
         mine.docDone = true;
         API.docState(docId, full ? 'closed' : 'booked').catch(function () {});
       }
-      if (after) after();
+      if (mine.goNow) {
+        /* he walked out while this was still on its way: it is let go as it stands */
+        mine.goNow = false;
+        if (!last) { mine.held = false; var o2 = JSON.parse(JSON.stringify(o)); delete o2.pending; API.saveClosing(o2).catch(function () {}); }
+      }
+      else if (after) after();
       else if (CHG === mine && CHG.step === 'done') chgShow();
     }).catch(function (e) {
+      mine.goNow = false;
       mine.saving = false; mine.saveErr = (e && e.message) || 'It did not save.';
       if (CHG === mine && CHG.step === 'done') chgShow();
     });
+  }
+
+  /* He walked out of the "paid" screen without pressing its button: what is
+     written down is told as it stands. A deposit he meant to finish on the
+     spot ("Take the rest now") and then left is told as the deposit it is. */
+  function chgLetGo() {
+    var c = CHG, o = null;
+    if (!c) return;
+    if (c.step === 'done' && c.paid) {
+      if (c.saving) { c.goNow = true; return; }
+      if (!c.held || c.saveErr) return;
+      try { chgRead(); } catch (e) {}
+      o = chgPayload(); c.held = false;
+    } else if (c.heldPut) { o = c.heldPut; c.heldPut = null; }
+    if (o) API.saveClosing(o).then(function () { WORK.rows = null; WORK.open = null; }).catch(function () {});
   }
 
   /* nothing collected, or cancelled: a closing with no money in it */
@@ -2798,8 +2833,8 @@
      The customer called it off, or it was sold and never happened. The same
      closing is marked cancelled, dated today, and leaves Open jobs. What
      happened with the money already paid is asked and written on it; what was
-     kept stays on the closing as collected. A cancelled job is on no pay
-     report - the office settles what was kept. */
+     kept stays on the closing as collected. The man whose job it was earns
+     his share of what was kept; with nothing kept it is on no pay report. */
   function chgCanCancel() { return !!(CHG && CHG.kind === 'open' && CHG.edit && CHG.edit.id); }
   function chgOpt(act, val, on, title) {
     return '<button class="chg-pick' + (on ? ' on' : '') + '" data-act="' + act + '" data-v="' + val + '">' +
@@ -3365,13 +3400,20 @@
 
     if (CHG.saving) h += '<div class="card"><div class="s">Writing it down…</div></div>';
     else if (CHG.saveErr) {
-      h += '<div class="card chg-bad"><b>The money is in, but it is not written down yet.</b>' +
+      h += '<div class="card chg-bad"><b>' + (CHG.saved ? 'It is written down, but what you added here is not saved yet.'
+                                                         : 'The money is in, but it is not written down yet.') + '</b>' +
         '<div class="s">' + esc(CHG.saveErr) + '</div>' +
         '<button class="btn primary" data-act="chg-resave" style="margin-top:12px">Try again</button></div>';
     } else {
       h += '<div class="card good-note"><b>' + (full ? 'Paid in full' : 'The job is open') + '</b><div class="s">' +
         (full ? 'It is on the weekly report, dated today.'
               : money(left) + ' is still to take. It waits under Open jobs until the rest is in.') + '</div></div>';
+      if (CHG.held) {
+        h += '<div class="card" id="g_goes"><div class="s">' +
+          (full ? 'Put in the parts and your note below, then press <b>Save and finish</b>. That is when the closing goes to the WhatsApp group &mdash; once, with everything on it.'
+                : 'Press <b>Done</b> and the deposit goes to the open-jobs group. If he pays the rest right now, press <b>Take the rest now</b> &mdash; then it goes out as one closing.') +
+          '</div></div>';
+      }
     }
 
     h += chgRcptBlock();
@@ -3419,6 +3461,7 @@
                 items: was.items || null,
                 inv: (R && R.id) ? { id: R.id, share: R.share, number: R.number, pl: R.pl } : null,
                 scopeAsked: !!((R && R.id) || was.scope) });
+    if (was.held && CHG && CHG !== was) CHG.heldPut = o;
   }
 
   /* ---------- Square: the card page, opened over this one ----------
@@ -6339,6 +6382,101 @@
       });
   }
 
+  /* ---------- the colours of the app ----------
+     The owner chooses one look and every phone of the business wears it. It is
+     kept on the brand and comes down with "who am I" when the app opens, and is
+     asked again when the app comes back to the front. A phone remembers the
+     last answer, so it opens in the right colours before the office has said a
+     word. Until the owner has chosen, each phone keeps its own light / dark. */
+  var SKINS = [
+    { k: 'classic',      n: 'Classic green',   s: 'White with green, the look until now',        base: 'light', bar: '#ffffff' },
+    { k: 'fresh',        n: 'Fresh green',     s: 'Soft green, full green buttons',              base: 'light', bar: '#f4faf6' },
+    { k: 'sky',          n: 'Sky blue',        s: 'Light blue, full blue buttons',               base: 'light', bar: '#f3f8fe' },
+    { k: 'ocean',        n: 'Ocean teal',      s: 'Light, blue-green buttons',                   base: 'light', bar: '#f1f9f9' },
+    { k: 'navy',         n: 'Navy',            s: 'Clean white, deep blue buttons',              base: 'light', bar: '#f6f7fa' },
+    { k: 'bluegreen',    n: 'Blue & green',    s: 'Blue for the main button, green for the rest', base: 'light', bar: '#f5f9fc' },
+    { k: 'graphite',     n: 'Graphite & blue', s: 'Grey, outlined buttons, blue for the main one', base: 'light', bar: '#f2f3f5' },
+    { k: 'sand',         n: 'Sand & forest',   s: 'Warm white, forest green buttons',            base: 'light', bar: '#faf6ee' },
+    { k: 'midnight',     n: 'Midnight blue',   s: 'Dark, light blue buttons',                    base: 'dark',  bar: '#0b1220' },
+    { k: 'classic-dark', n: 'Classic dark',    s: 'Dark with green, the dark look until now',    base: 'dark',  bar: '#0d1511' }
+  ];
+  var SKIN_KEY = 'aio2.skin', SKIN_AT = 0, SKIN_SAY = '', SKIN_BUSY = false;
+  function skinFind(k) { for (var i = 0; i < SKINS.length; i++) { if (SKINS[i].k === k) return SKINS[i]; } return null; }
+  function skinNow() { return document.documentElement.getAttribute('data-skin') || ''; }
+  function skinApply(k) {
+    var s = skinFind(k), el = document.documentElement, m = document.querySelector('meta[name="theme-color"]');
+    if (!s) {
+      /* no look chosen for the business: the phone's own light / dark, as before */
+      var th = '';
+      try { th = localStorage.getItem('aio2.theme') || ''; } catch (e) {}
+      el.removeAttribute('data-skin');
+      if (th) el.setAttribute('data-theme', th); else el.removeAttribute('data-theme');
+      if (m) m.setAttribute('content', '#ffffff');
+      return;
+    }
+    el.setAttribute('data-skin', s.k); el.setAttribute('data-theme', s.base);
+    if (m) m.setAttribute('content', s.bar);
+  }
+  function skinKeep(k) { try { if (k) localStorage.setItem(SKIN_KEY, k); else localStorage.removeItem(SKIN_KEY); } catch (e) {} }
+  function skinBoot() {
+    var k = '';
+    try { k = localStorage.getItem(SKIN_KEY) || ''; } catch (e) {}
+    if (skinFind(k)) skinApply(k);
+  }
+  function skinFromMe(m) {
+    var t = m && m.brand && m.brand.theme, k = (t && typeof t === 'object' && typeof t.skin === 'string') ? t.skin : '';
+    if (!skinFind(k)) k = '';
+    SKIN_AT = Date.now();
+    if (k !== skinNow()) skinApply(k);
+    skinKeep(k);
+  }
+  /* back at the front: has the owner changed the look meanwhile? At most once a minute. */
+  function skinPoll() {
+    if (!API.hasKey() || !state.me || SKIN_BUSY || Date.now() - SKIN_AT < 60000) return;
+    SKIN_AT = Date.now();
+    API.me().then(function (m) {
+      if (state.me && m && m.brand) state.me.brand = m.brand;
+      skinFromMe(m);
+    }).catch(function () {});
+  }
+  function coloursScreen() {
+    titleEl.textContent = 'Colours';
+    var cur = skinNow();
+    var h = '<div class="card"><div class="s">Choose one. This phone changes now, and every phone of the crew the next time the app is opened there.</div></div>' +
+      (SKIN_SAY ? '<div class="card good-note" id="sk_say"><b>' + esc(SKIN_SAY) + '</b></div>' : '') +
+      '<div class="skins">';
+    SKINS.forEach(function (s) {
+      h += '<button class="skin' + (s.k === cur ? ' on' : '') + '" data-act="skin-pick" data-k="' + s.k + '">' +
+        '<span class="skinprev" data-skin="' + s.k + '">' +
+          '<span class="sp-top"><b>AIO Pro</b><i></i></span>' +
+          '<span class="sp-card"><b>Chimney sweep</b><em>Today &middot; 10:00</em></span>' +
+          '<span class="sp-btn p">Save</span><span class="sp-btn">Open</span>' +
+        '</span>' +
+        '<span class="skin-n">' + esc(s.n) + (s.k === cur ? ' &#10003;' : '') + '</span>' +
+        '<span class="skin-s">' + esc(s.s) + '</span></button>';
+    });
+    h += '</div><div class="actions"><button class="btn ghost" data-act="back">Back</button></div>';
+    show(h);
+  }
+  function skinPick(k) {
+    var s = skinFind(k), was = skinNow();
+    if (!s || SKIN_BUSY) return;
+    SKIN_BUSY = true; SKIN_SAY = '';
+    skinApply(k);
+    API.saveSkin(k).then(function () {
+      SKIN_BUSY = false; SKIN_AT = Date.now();
+      skinKeep(k);
+      if (state.me && state.me.brand) state.me.brand.theme = { skin: k };
+      SKIN_SAY = s.n + ' is on. The crew get it the next time they open the app.';
+      coloursScreen();
+    }).catch(function (e) {
+      SKIN_BUSY = false; SKIN_SAY = '';
+      skinApply(was);
+      coloursScreen();
+      alert('It was not saved: ' + ((e && e.message) || 'no answer') + '. Nothing changed for the crew.');
+    });
+  }
+
   /* ---------- more ---------- */
   /* Five tabs is the most a thumb should have to choose between. Everything
      that is not daily lives one tap in from here. */
@@ -6365,7 +6503,8 @@
       '<button class="btn" data-act="go-guide">Ask Refael</button>' +
       (owner ? '<button class="btn quiet" data-act="go-settings">The business</button>' : '') +
       '<div style="height:18px"></div>' +
-      '<button class="btn quiet" data-act="theme">Switch light / dark</button>' +
+      (owner ? '<button class="btn quiet" data-act="go-colours">Colours of the app</button>'
+             : (skinNow() ? '' : '<button class="btn quiet" data-act="theme">Switch light / dark</button>')) +
       '<button class="btn ghost" data-act="unpair">Unpair this phone</button>');
   }
 
@@ -6938,6 +7077,8 @@
     else if (a === 'wa-phone-save') waPhoneSave(act);
     else if (a === 'wa-auto-calls') waAutoCalls(act);
     else if (a === 'go-settings') settingsScreen();
+    else if (a === 'go-colours') { SKIN_SAY = ''; coloursScreen(); }
+    else if (a === 'skin-pick') skinPick(act.getAttribute('data-k'));
     else if (a === 'brand-save') brandSave();
     else if (a === 'go-crew') { state.asPerson = null; crewScreen(); }
     else if (a === 'key-new') {
@@ -7211,8 +7352,8 @@
       else if (a === 'chg-finish') {
         chgRead();
         if (CHG.saveErr) { alert('It is not written down yet. Press Try again first.'); return; }
-        if (CHG.mode === 'full') { act.disabled = true; act.textContent = 'Saving\u2026'; chgSave(chgFinish); }
-        else chgFinish();
+        /* the last save: with it the closing goes to the group - a deposit's too */
+        act.disabled = true; act.textContent = 'Saving\u2026'; chgSave(chgFinish, true);
       }
       else if (a === 'chg-rest') chgRest();
       else if (a === 'chg-rcpt') chgRcpt();
@@ -7526,6 +7667,7 @@
      else can be stepped out of again, from the arrow in the corner. */
   function mark(name, arg) {
     var next = { name: name, arg: arg == null ? null : arg };
+    if (VIEW && VIEW.name === 'charge' && next.name !== 'charge') chgLetGo();
     if (!backing && VIEW && (VIEW.name !== next.name || VIEW.arg !== next.arg)) {
       BACK.push(snap());
       if (BACK.length > 30) BACK.shift();
@@ -7643,6 +7785,7 @@
      the last chance - the browser may never run our code again. */
   document.addEventListener('visibilitychange', function () {
     if (document.hidden && CHG && CHG.tapRef && !CHG.tapLeft) CHG.tapLeft = true;
+    if (!document.hidden) skinPoll();
     if (document.hidden) keepCatch();
     else if (CHG && CHG.tapRef && CHG.step === 'review' && VIEW.name === 'charge' && !CHG.tapAsk && !CHG.busy) chgShow();
   });
@@ -7654,10 +7797,12 @@
       var th = localStorage.getItem('aio2.theme');
       if (th) document.documentElement.setAttribute('data-theme', th);
     } catch (e) {}
+    skinBoot();
     titleEl.textContent = (window.CONFIG && window.CONFIG.name) || 'AIO Pro';
     if (!API.hasKey()) { pairScreen(); return; }
     API.me().then(function (m) {
       state.me = m;
+      skinFromMe(m);
       whoEl.textContent = (m && m.name) || '';
       var where = keepLoad();
       keepOn = true;
