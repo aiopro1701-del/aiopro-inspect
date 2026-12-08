@@ -692,3 +692,50 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 .stopnote{margin-bottom:12px}
 .stopnote .s{margin-top:4px}
 .stopnote .lnk{margin-top:10px;display:inline-block;padding:0}
+
+/* ---- how many of a line, under the work and its price (build 202612071130) ---- */
+.gi_qrow{display:flex;align-items:center;gap:10px;margin:12px 0 0}
+.gi_ql{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-right:auto}
+.gi_qb{flex:0 0 auto;width:var(--tap);height:var(--tap);min-height:var(--tap);padding:0;border:1px solid var(--line);
+  border-radius:12px;background:var(--soft);color:var(--ink);font:inherit;font-size:24px;font-weight:700;line-height:1}
+.gi_qb:active{border-color:var(--gold)}
+.gi_row input.gi_qty,.gi_qrow input.gi_qty{flex:0 0 auto;width:72px;padding:12px 4px;text-align:center;font-weight:700;-moz-appearance:textfield}
+.gi_qty::-webkit-outer-spin-button,.gi_qty::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.gi_qsum{text-align:right;font-size:15px;font-weight:700;color:var(--ink);margin:6px 2px 0}
+.gi_qsum:empty{display:none}
+
+/* ---- a card handed to Square with no answer back; a card payment recorded by hand (build 202612071130) ---- */
+.tapnote{margin:14px 0 0}
+.tapnote b{display:block;font-size:16px;line-height:1.3}
+.tapnote .s{margin-top:6px;font-size:14px;line-height:1.45}
+.tapask{margin:12px 0 0}
+.tapask .t{font-size:17px}
+.tapask .s{margin-top:6px;font-size:14px;line-height:1.45}
+.chg-pick small.warn{color:#b4342b;font-weight:600}
+:root[data-theme="dark"] .chg-pick small.warn{color:#e8827a}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .chg-pick small.warn{color:#e8827a}}
+.sheet-bot{flex-wrap:wrap}
+.sheet-bot .chg-msg{flex:0 0 100%;margin:0 0 2px}
+.sheet-bot label.f{flex:0 0 100%;margin:0 0 2px}
+.sheet-bot .btn:not(.primary):not(.ghost){flex:1}
+
+/* ---- a closing picked up where he left it; the steps can be tapped (build 202612071230) ---- */
+.chg-steps span[data-act]{cursor:pointer}
+.draftnote{margin:-6px 2px 14px;font-size:14px}
+.draftnote .lnk{font-size:14px;margin-left:6px}
+.draftpick{margin:0 0 14px}
+.draftpick .btn{margin-top:8px;text-align:left;justify-content:flex-start}
+
+/* ---- a discount under the lines of a closing (build 202612071300) ---- */
+.gi_disc{margin-top:14px}
+.gi_dsum{text-align:right;font-size:14px;color:var(--muted);margin:4px 2px 0}
+.gi_dsum:empty{display:none}
+
+/* ---- build 202612072350: an open job can be cancelled; adding an item is a button nobody misses;
+   the price list says what each line covers ---- */
+.wfoot.wrap2{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
+.wfoot.wrap2 .s{flex:1 0 100%}
+.btn.additem{background:transparent;border:1.5px dashed var(--green);color:var(--green);font-weight:700}
+.btn.additem:active{opacity:.6}
+.gi_sn{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gi_sd{display:block;font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
