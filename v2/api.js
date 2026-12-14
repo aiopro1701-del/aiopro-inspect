@@ -108,6 +108,11 @@
 
     brand: function () { return rpc('brand_get', { p_key: deviceKey() }); },
     saveBrand: function (b) { return rpc('brand_put', { p_key: deviceKey(), p_b: b }); },
+    /* photos of a job, before and after, kept on its closing */
+    closingPhotoPut: function (id, kind, data) { return rpc('closing_photo_put', { p_key: deviceKey(), p_closing: id, p_kind: kind, p_data: data }); },
+    closingPhotoDel: function (id) { return rpc('closing_photo_del', { p_key: deviceKey(), p_id: id }); },
+    closingPhotos: function (id) { return rpc('closing_photos', { p_key: deviceKey(), p_closing: id }); },
+    closingPhotoCounts: function (ids) { return rpc('closing_photo_counts', { p_key: deviceKey(), p_ids: ids || [] }); },
     /* the look the owner chose for every phone of the business */
     saveSkin: function (k) { return rpc('theme_put', { p_key: deviceKey(), p_skin: k }); },
 
@@ -120,6 +125,10 @@
     },
 
     moveJob: function (id, m) { return rpc('job_move', { p_key: deviceKey(), p_job: id, p_m: m }); },
+    /* a job leaves the board: the customer cancelled, or he has to be called back for a new day */
+    jobOff: function (id, kind, note) { return rpc('job_off_put', { p_key: deviceKey(), p_job: id, p_kind: kind, p_note: note || null }); },
+    jobBack: function (id) { return rpc('job_back', { p_key: deviceKey(), p_job: id }); },
+    jobsOff: function () { return asPerson() ? Promise.resolve(null) : rpc('jobs_off', { p_key: deviceKey() }); },
     crew: function () { return rpc('crew_list', { p_key: deviceKey() }); },
 
     chases: function () {
@@ -218,6 +227,17 @@
     squareStatus: function () { return rpc('square_status', { p_key: deviceKey() }); },
     squareConnect: function (token) {
       return rpc('square_token_set', { p_key: deviceKey(), p_token: token });
+    },
+    gcalJob: function (id) {
+      /* One job, right now: a cancelled job, or one with no day any more,
+         leaves the calendar. Nothing waits on it. */
+      var cfg = global.CONFIG;
+      return fetch(cfg.url + '/functions/v1/gcal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': cfg.key,
+                   'Authorization': 'Bearer ' + cfg.key },
+        body: JSON.stringify({ op: 'sync', job: id })
+      }).catch(function () { /* never let the calendar hold up the app */ });
     },
     gcalSync: function () {
       /* The calendar keeps up with the board. Nothing waits on it - if Google

@@ -772,3 +772,30 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 .skinprev .sp-btn.p{background:var(--green);border-color:var(--green);color:var(--on);margin-bottom:5px}
 .skin-n{display:block;font-weight:800;font-size:14px;margin:8px 2px 0}
 .skin-s{display:block;font-size:12px;color:var(--muted);margin:1px 2px 2px}
+
+/* ---- build 202612080150: photos of the job, before and after, on the "paid" screen and on the weekly report ---- */
+.phrow{display:flex;gap:10px;align-items:flex-start;margin-top:12px}
+.phk{flex:0 0 78px;font-weight:700;font-size:14px;padding-top:23px;white-space:nowrap}
+.phs{display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:0}
+.ph1{position:relative;width:68px;height:68px;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:var(--soft);display:block}
+.ph1 img{width:100%;height:100%;object-fit:cover;display:block}
+.phx{position:absolute;top:2px;right:2px;width:24px;height:24px;border-radius:50%;border:0;background:rgba(0,0,0,.62);color:#fff;
+  font-size:16px;line-height:22px;padding:0;cursor:pointer}
+.phadd{display:flex;align-items:center;justify-content:center;width:68px;height:68px;border-radius:10px;
+  border:1.5px dashed var(--green);color:var(--green);font-weight:700;font-size:14px;cursor:pointer}
+.phadd:active{opacity:.6}
+.phbig{margin:10px 0}
+.phbig img{width:100%;border-radius:12px;border:1px solid var(--line);display:block}
+
+/* ---- build 202612092010: a job that left the board (call-back list, cancelled), and the ready-made texts ---- */
+.offc .offnote{white-space:pre-wrap}
+#jm_off .btn+.btn{margin-top:10px}
+#jm_off{margin-top:4px}
+/* the ready-made texts: the heading on its own lines, and every text a proper button */
+.saysheet .sheet-top{display:block}
+.saysheet .sheet-top .t{font-size:18px;font-weight:800;line-height:1.25;color:#fff}
+.saysheet .sheet-top .s{margin-top:4px;font-size:14px}
+.say-list .btn{display:flex;justify-content:flex-start;text-decoration:none}
+/* a paper a customer signed says so in the colour of a thing done; the note about the Square app has a link in it */
+.wrow .tl-meta.sgn{color:var(--green-ink);font-weight:600}
+.tapnote .lnk{padding:0;font-size:inherit;text-decoration:underline}

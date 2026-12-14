@@ -94,6 +94,9 @@
     var work = [API.jobs(d, tmrw ? d : addDays(d, 7))];
     if (office) work.push(API.reviewQueue().catch(function () { return []; }));
     if (office) work.push(API.waStatus ? API.waStatus().catch(function () { return null; }) : Promise.resolve(null));
+    if (office) work.push(API.jobsOff().catch(function () { return null; }));
+    var wonAt = -1;
+    if (!office) { wonAt = work.length; work.push(signedMine()); }
 
     Promise.all(work).then(function (r) {
       var all = r[0] || [], review = r[1] || [];
@@ -111,6 +114,18 @@
         html += '<div class="card wa-go" data-act="go-wa"><div class="row"><div class="grow">' +
           '<div class="t">WhatsApp \u00b7 ' + (waN ? waN + ' waiting for your OK' : 'a server is asking to be let in') + '</div>' +
           '<div class="s">Nothing goes out until you look.</div></div><span class="pill warn">open</span></div></div>';
+      }
+
+      /* his own customers who signed and have paid nothing yet: the job is won and waits for its deposit */
+      var won = wonAt > 0 ? (r[wonAt] || []) : [];
+      if (won.length && !tmrw) html += signedCard(won);
+
+      var cbN = office && r[3] && r[3].callback ? r[3].callback.length : 0;
+      if (cbN) {
+        html += '<div class="card tap cb-go" data-act="go-calls"><div class="row"><div class="grow">' +
+          '<div class="t">Call-backs \u00b7 ' + cbN + ' waiting for a new day</div>' +
+          '<div class="s">Customers who did not know when they can. Tap to see them.</div></div>' +
+          '<span class="pill warn">open</span></div></div>';
       }
 
       if (office && review.length) {
@@ -759,7 +774,7 @@
     var mine = INV, pl = invPaper();
     API.saveDoc({ id: INV.rcptId || '', kind: 'receipt', title: INV.name || '', payload: pl }).then(function (r) {
       mine.rcptId = r.id; mine.rcptShare = r.share_id; mine.rcptNo = r.number || ''; mine.rcptPl = pl;
-      WORK.rows = null;
+      WORK.rows = SIGNED.rows = null;
       invRcptMail(mine);
       if (INV === mine) invScreen();
     }).catch(function (e) {
@@ -818,13 +833,17 @@
   /* ---------- a job the technician booked himself ---------- */
   function bookForm() {
     mark('book');
-    titleEl.textContent = 'A job I booked';
+    /* The office and the owner book for the crew: they say whose day the job
+       goes onto. A technician books his own, as he always has. */
+    var boss = role() === 'owner' || role() === 'office';
+    titleEl.textContent = boss ? 'Book a job' : 'A job I booked';
     show('<div class="card">' +
-      '<div class="s">Put it in here and the office has it straight away.</div>' +
+      '<div class="s">' + (boss ? 'It goes straight onto the day of whoever you give it to.' : 'Put it in here and the office has it straight away.') + '</div>' +
       '<label class="f"><span>Customer</span><input id="b_name" type="text"></label>' +
       '<label class="f"><span>Phone</span><input id="b_phone" type="tel" inputmode="tel"></label>' +
       '<label class="f"><span>Address</span><input id="b_addr" type="text"></label>' +
       '<label class="f"><span>What is the job</span><input id="b_title" type="text"></label>' +
+      (boss ? '<label class="f"><span>Who has it</span><select id="b_who"><option value="">Me, for now &mdash; I will hand it out later</option></select></label>' : '') +
       '<label class="f"><span>Day</span><input id="b_day" type="date" value="' + today() + '"></label>' +
       '<div class="btns2" style="margin-top:14px">' +
         '<label class="f" style="margin:0"><span>From</span><input id="b_from" type="time"></label>' +
@@ -832,9 +851,21 @@
       '</div>' +
       '<label class="f"><span>Anything they told you</span><textarea id="b_note"></textarea></label>' +
       '<div style="height:16px"></div>' +
-      '<button class="btn primary" data-act="savebook">Send it to the office</button>' +
+      '<button class="btn primary" data-act="savebook">' + (boss ? 'Book it' : 'Send it to the office') + '</button>' +
       '<button class="btn ghost" data-act="back">Cancel</button>' +
       '</div>');
+    if (boss) {
+      API.crew().then(function (rows) {
+        var s = document.getElementById('b_who'), me = (state.me && state.me.person_id) || '';
+        if (!s) return;
+        (rows || []).forEach(function (p) {
+          if (!p || !p.id || p.id === me) return;
+          var o = document.createElement('option');
+          o.value = p.id; o.textContent = p.name || '';
+          s.appendChild(o);
+        });
+      }).catch(function () {});
+    }
     sqCheck();
   }
 
@@ -846,10 +877,10 @@
     API.saveJob({
       customer_name: v('b_name'), customer_phone: v('b_phone'), address: v('b_addr'),
       title: v('b_title'), day: v('b_day'), from: v('b_from'), to: v('b_to'),
-      description: v('b_note')
+      description: v('b_note'), assigned_to: v('b_who')
     }).then(function () { API.gcalSync(); state.tab = 'today'; render(); })
       .catch(function (e) {
-        if (btn) { btn.disabled = false; btn.textContent = 'Send it to the office'; }
+        if (btn) { btn.disabled = false; btn.textContent = document.getElementById('b_who') ? 'Book it' : 'Send it to the office'; }
         alert(e.message);
       });
   }
@@ -860,14 +891,14 @@
     loading('your jobs');
     var from = addDays(today(), -14), to = addDays(today(), 21);
     API.jobs(from, to).then(function (jobs) {
-      if (!jobs || !jobs.length) { show('<div class="empty">No jobs in this stretch.</div>'); return; }
+      if (!jobs || !jobs.length) { show(flashHtml() + '<div class="empty">No jobs in this stretch.</div>'); return; }
       var byDay = {}, order = [];
       jobs.forEach(function (j) {
         var d = j.scheduled_day || 'unscheduled';
         if (!byDay[d]) { byDay[d] = []; order.push(d); }
         byDay[d].push(j);
       });
-      var t = today(), html = '';
+      var t = today(), html = flashHtml();
       var days = order.sort();
       var ahead = days.filter(function (d) { return d === 'unscheduled' || d >= t; });
       var behind = days.filter(function (d) { return d !== 'unscheduled' && d < t; }).reverse();
@@ -906,38 +937,80 @@
     return Math.round(h / 24) + 'd ago';
   }
 
+  /* A job that left the board: on the call-back list, or cancelled lately. */
+  function offCard(j) {
+    var cb = j.kind === 'callback', ph = j.customer_phone ? tel(j.customer_phone) : '';
+    var was = offWas(j);
+    var waited = !cb && !!j.waited;               /* cancelled while it waited on the call-back list */
+    return '<div class="card offc" data-off="' + esc(j.id) + '">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t ellipsis">' + esc(j.customer_name || j.title || 'Job') + '</div>' +
+        (j.address ? '<div class="s ellipsis">' + esc(j.address) + '</div>' : '') +
+        (j.title && j.customer_name ? '<div class="tl-what ellipsis">' + esc(j.title) + '</div>' : '') +
+      '</div><span class="pill ' + (cb ? 'warn">call back' : 'quiet">cancelled') + '</span></div>' +
+      (waited ? '<div class="s" style="margin-top:8px">Was waiting for a new day' + (was ? ' · last booked for ' + esc(was) : '') + '</div>'
+              : (was ? '<div class="s" style="margin-top:8px">Was booked for ' + esc(was) + '</div>' : '')) +
+      (j.note ? '<div class="s offnote" style="margin-top:4px">' + esc(j.note) + '</div>' : '') +
+      '<div class="s" style="margin-top:4px">' + esc(ago(j.at)) + (j.by ? ' · ' + esc(j.by) : '') + '</div>' +
+      (cb
+        ? '<div style="height:12px"></div><div class="btns2">' +
+            (ph ? '<a class="btn good" href="tel:' + esc(ph) + '">Call</a>' : '<span></span>') +
+            '<button class="btn" data-act="off-book" data-id="' + esc(j.id) + '">Book it again</button></div>' +
+          '<div class="wfoot"><button class="lnk danger" data-act="off-cancel" data-id="' + esc(j.id) + '">He cancelled</button></div>'
+        : '<div class="wfoot"><button class="lnk" data-act="off-back" data-id="' + esc(j.id) + '">' +
+            (waited ? 'Put it back on the call-back list' : 'Put it back on the board') + '</button></div>') +
+      '</div>';
+  }
+
   function callsScreen() {
     titleEl.textContent = 'Calls';
     loading('the queue');
-    API.callQueue().then(function (rows) {
-      if (!rows || !rows.length) {
-        show('<div class="empty">Nobody waiting on a call back.</div>' +
-             '<div class="card"><div class="s">Calls land here the moment they come in, ' +
-             'with a read on how the customer sounded. The one who needs you most sits at the top.</div></div>');
-        return;
+    Promise.all([API.callQueue(),
+                 isOffice() ? API.jobsOff().catch(function () { return null; }) : Promise.resolve(null)])
+      .then(function (r) {
+      var rows = r[0] || [], off = r[1] || {};
+      var cb = off.callback || [], cx = off.cancelled || [];
+      OFF.rows = {};
+      cb.concat(cx).forEach(function (j) { OFF.rows[String(j.id)] = j; });
+      var html = flashHtml();
+      if (cb.length) {
+        html += '<div class="hd">Waiting for a new day &middot; ' + cb.length + '</div>';
+        cb.forEach(function (j) { html += offCard(j); });
       }
-      var html = '<div class="hd">' + rows.length + ' waiting &middot; most pressing first</div>';
-      rows.forEach(function (c) {
-        var mood = MOOD[c.mood] || ['', c.mood || ''];
-        html += '<div class="card" data-call="' + esc(c.id) + '">' +
-          '<div class="row">' +
-            '<div class="grow">' +
-              '<div class="t ellipsis">' + esc(c.customer_name || c.from_e164 || 'Unknown') + '</div>' +
-              '<div class="s ellipsis">' + esc(c.address || c.from_e164 || '') + '</div>' +
+      if (!rows.length) {
+        html += (cb.length || cx.length)
+          ? '<div class="hd">Calls</div><div class="empty small">Nobody waiting on a call back.</div>'
+          : '<div class="empty">Nobody waiting on a call back.</div>' +
+            '<div class="card"><div class="s">Calls land here the moment they come in, ' +
+            'with a read on how the customer sounded. The one who needs you most sits at the top.</div></div>';
+      } else {
+        html += '<div class="hd">' + rows.length + ' waiting &middot; most pressing first</div>';
+        rows.forEach(function (c) {
+          var mood = MOOD[c.mood] || ['', c.mood || ''];
+          html += '<div class="card" data-call="' + esc(c.id) + '">' +
+            '<div class="row">' +
+              '<div class="grow">' +
+                '<div class="t ellipsis">' + esc(c.customer_name || c.from_e164 || 'Unknown') + '</div>' +
+                '<div class="s ellipsis">' + esc(c.address || c.from_e164 || '') + '</div>' +
+              '</div>' +
+              (mood[1] ? '<span class="pill ' + mood[0] + '">' + esc(mood[1]) + '</span>' : '') +
             '</div>' +
-            (mood[1] ? '<span class="pill ' + mood[0] + '">' + esc(mood[1]) + '</span>' : '') +
-          '</div>' +
-          (c.summary ? '<div class="s" style="margin-top:8px">' + esc(c.summary) + '</div>' : '') +
-          '<div class="s" style="margin-top:6px">' + esc(ago(c.started_at)) +
-            (c.answered === false ? ' &middot; never answered' : '') +
-            (c.intent ? ' &middot; ' + esc(c.intent) : '') + '</div>' +
-          '<div style="height:12px"></div>' +
-          '<div class="btns2">' +
-            '<a class="btn good" href="tel:' + esc(tel(c.from_e164)) + '">Call back</a>' +
-            '<button class="btn" data-act="handled" data-id="' + esc(c.id) + '">Done</button>' +
-          '</div>' +
-        '</div>';
-      });
+            (c.summary ? '<div class="s" style="margin-top:8px">' + esc(c.summary) + '</div>' : '') +
+            '<div class="s" style="margin-top:6px">' + esc(ago(c.started_at)) +
+              (c.answered === false ? ' &middot; never answered' : '') +
+              (c.intent ? ' &middot; ' + esc(c.intent) : '') + '</div>' +
+            '<div style="height:12px"></div>' +
+            '<div class="btns2">' +
+              '<a class="btn good" href="tel:' + esc(tel(c.from_e164)) + '">Call back</a>' +
+              '<button class="btn" data-act="handled" data-id="' + esc(c.id) + '">Done</button>' +
+            '</div>' +
+          '</div>';
+        });
+      }
+      if (cx.length) {
+        html += '<div class="hd">Cancelled lately &middot; ' + cx.length + '</div>';
+        cx.forEach(function (j) { html += offCard(j); });
+      }
       show(html);
     }).catch(gate);
   }
@@ -1071,7 +1144,7 @@
           /* a cancelled job that kept money: he earns his share of what was kept */
           var cx = !!(byId[l.closing_id] && byId[l.closing_id].status === 'cancelled');
           inPay[l.closing_id] = true;
-          html += '<div class="card"><div class="row"><div class="grow">' +
+          html += '<div class="card" data-cl="' + esc(l.closing_id) + '"><div class="row"><div class="grow">' +
             '<div class="t ellipsis">' + esc(l.customer || '(no name)') + '</div>' +
             '<div class="s">' + esc(pretty(l.day)) + ' &middot; ' +
               (cx ? 'cancelled &middot; ' + money(l.collected) + ' kept' : money(l.collected)) +
@@ -1119,7 +1192,41 @@
                 'It earns nothing until the whole amount is in, and it lands on the report of the week it is paid in full.</div></div>';
         if (PAY.off > 0) html += '<button class="btn ghost" data-act="pay-week" data-d="0">Back to this week</button>';
         show(html);
+        payPhotos(lines.map(function (l) { return l.closing_id; }));
       }).catch(gate);
+  }
+
+  /* Which of the jobs on the report have photos: said on the line, one tap to see them. */
+  function payPhotos(ids) {
+    ids = (ids || []).filter(function (x) { return /^[0-9a-f-]{36}$/i.test(String(x || '')); });
+    if (!ids.length) return;
+    API.closingPhotoCounts(ids).then(function (m) {
+      Object.keys(m || {}).forEach(function (id) {
+        var card = document.querySelector('.card[data-cl="' + id + '"]'), n = Number(m[id]) || 0;
+        if (!card || !(n > 0) || card.querySelector('[data-act="ph-view"]')) return;
+        var d = document.createElement('div');
+        d.className = 'wfoot';
+        d.innerHTML = '<button class="lnk" data-act="ph-view" data-id="' + esc(id) + '">Photos &middot; ' + n + '</button>';
+        card.appendChild(d);
+      });
+    }).catch(function () {});
+  }
+  function photosScreen(id) {
+    mark('photos', id);
+    titleEl.textContent = 'Photos';
+    loading('the photos');
+    API.closingPhotos(id).then(function (rows) {
+      if (VIEW.name !== 'photos') return;
+      var h = '';
+      ['before', 'after'].forEach(function (k) {
+        var L = (rows || []).filter(function (p) { return p && p.kind === k && /^data:image\//.test(String(p.data || '')); });
+        if (!L.length) return;
+        h += '<div class="hd">' + (k === 'before' ? 'Before' : 'After') + ' &middot; ' + L.length + '</div>';
+        L.forEach(function (p) { h += '<div class="phbig"><img src="' + esc(p.data) + '" alt=""></div>'; });
+      });
+      show((h || '<div class="empty">No photos on this job.</div>') +
+        '<div class="actions"><button class="btn ghost" data-act="go-pay">Back to the report</button></div>');
+    }).catch(gate);
   }
 
   /* ---------- taking the money ----------
@@ -1166,7 +1273,7 @@
   }
 
   var WAYS = [
-    { k: 'tap',   t: 'Tap the card',            s: 'Needs the Square app on this phone', rate: '2.6% + 15¢', card: 'tap' },
+    { k: 'tap',   t: 'Tap the card',            s: 'Needs the Square Point of Sale app on this phone', rate: '2.6% + 15¢', card: 'tap' },
     { k: 'here',  t: 'Card on this phone',      s: 'He types the card, or Apple Pay / Google Pay', rate: '3.3% + 30¢', card: 'link' },
     { k: 'send',  t: 'Send him a payment link', s: 'He pays from his own phone', rate: '3.3% + 30¢', card: 'link' },
     { k: 'cash',  t: 'Cash' },
@@ -2123,7 +2230,7 @@
         (off ? ' disabled' : '') + '><i></i><span class="grow"><b>' + w.t + '</b>' +
         (off ? '<small>Square is not connected yet. Refael connects it once under The business.</small>'
              : (w.k === 'tap' && tapOff()
-                 ? '<small class="warn">The Square app did not open on this phone last time. “Card on this phone” needs no app.</small>'
+                 ? '<small class="warn">The Square app did not open on this phone last time. It needs the Square Point of Sale app, signed in. “Card on this phone” needs no app.</small>'
                  : (w.s ? '<small>' + w.s + '</small>' : ''))) + '</span>' +
         (w.rate ? '<em>' + w.rate + '</em>' : '') + '</button>';
     });
@@ -2194,18 +2301,20 @@
        shows - the amount, typed - and the closing is marked for the office. */
     var out = !!(CHG.tapRef && CHG.way === 'tap' && !nothing);
     var away = !!CHG.tapLeft;
-    var opening = out && !away && (Date.now() - (Number(CHG.tapAt) || 0) < TAP_WAIT);
+    var opening = out && !away && (Date.now() - (Number(CHG.tapAt) || 0) < tapWait());
     var ask = !!(CHG.tapRef && away && CHG.tapAsk && !nothing);
     if (out && !away && !opening) tapOff(true);
     if (out) {
       h += '<div class="card warn-note tapnote" id="g_tapnote" data-tap="' + (opening ? 'opening' : (away ? 'away' : 'never')) + '">' + (opening
-        ? '<b>Opening the Square app…</b><div class="s">Take the card there. It brings you back here by itself a few seconds ' +
+        ? '<b>Opening the Square app…</b><div class="s">' + (sqPhone() === 'ios' ? 'If the iPhone asks to open Square, press Open. ' : '') +
+          'Take the card there. It brings you back here by itself a few seconds ' +
           'after the card goes through. Still on Square’s screen? Press New Sale there.</div>'
         : (away
           ? '<b>No answer came back from Square. Nothing is recorded yet.</b><div class="s">Look at the Square app. If it shows ' +
             'this payment as complete, record it below. If the card was not taken, tap it again or take it another way.</div>'
-          : '<b>The Square app did not open on this phone. Nothing was charged.</b><div class="s">Take the card another way. ' +
-            '“Card on this phone” needs no Square app.</div>')) + '</div>';
+          : '<b>The Square app did not open on this phone. Nothing was charged.</b><div class="s">Tapping a card needs the ' +
+            'Square Point of Sale app on this phone, signed in with your own Square login. ' + sqGet() +
+            ' Until then take the card another way: “Card on this phone” needs no app.</div>')) + '</div>';
     }
     if (ask) {
       h += '<div class="card tapask"><div class="t">Record ' + money(CHG.tapAmt || chgCharge()) + ' as taken in the Square app?</div>' +
@@ -2378,7 +2487,7 @@
         CHG.busy = false;
         if (!r || !r.url) { CHG.msg = 'Square did not give a link back.'; chgShow(); return; }
         CHG.link = { url: r.url, id: r.id || '', order: r.order_id || '', amount: amt, at: Date.now() };
-        if (send) { CHG.step = 'wait'; pendAdd(); WORK.rows = null; WORK.links = null; chgShow(); chgPoll(); return; }
+        if (send) { CHG.step = 'wait'; pendAdd(); WORK.rows = SIGNED.rows = null; WORK.links = null; chgShow(); chgPoll(); return; }
         SQ.link = r.url; SQ.id = r.id || ''; SQ.amount = amt; SQ.from = 'chg'; SQ.open = true;
         SQ.msg = ''; SQ.hand = false; SQ.busy = false;
         chgShow(); sqSheet();
@@ -2454,13 +2563,30 @@
     if (r.err === 'payment_canceled' || r.err === 'com.squareup.pos.ERROR_TRANSACTION_CANCELED') return 'The payment was cancelled on the Square app. Nothing was taken.';
     if (r.err === 'com.squareup.pos.ERROR_NO_NETWORK') return 'The Square app had no connection. Nothing was taken.';
     if (r.err === 'com.squareup.pos.ERROR_NO_EMPLOYEE_LOGGED_IN') return 'Nobody is signed in to the Square app on this phone.';
+    if (r.err === 'not_logged_in') return 'Nobody is signed in to the Square app on this phone. Open the Square app, sign in, and tap the card again. Nothing was taken.';
+    if (r.err === 'no_network_connection') return 'The Square app had no connection. Nothing was taken.';
+    if (r.err === 'could_not_perform') return 'The Square app has a payment open that was never finished. Open the Square app, finish or cancel that one, and tap the card again.';
+    if (r.err === 'user_not_active') return 'The Square account signed in on this phone cannot take cards yet. Nothing was taken.';
+    if (r.err === 'unsupported_api_version') return 'The Square app on this phone is too old. Update it and tap the card again. Nothing was taken.';
+    if (r.err === 'amount_too_small') return 'Square does not take an amount this small on a card. Nothing was taken.';
+    if (r.err === 'amount_too_large') return 'Square does not take an amount this large in one payment. Nothing was taken.';
     return 'Square did not take it: ' + (r.err || 'no reason given') + '.';
   }
 
   /* A phone the Square app did not open on is remembered, so "Tap the card"
      says so the next time instead of leading him there again. Any answer
      from Square clears it. */
-  var TAP_WAIT = 4000, chgTapT = null;
+  var TAP_WAIT = 4000, TAP_WAIT_IOS = 12000, chgTapT = null;
+  /* An iPhone asks "Open in Square?" before it goes over, and a man reading that for the first time
+     takes longer than four seconds. Android goes straight over - or straight back, marked. */
+  function tapWait() { return sqPhone() === 'ios' ? TAP_WAIT_IOS : TAP_WAIT; }
+  /* where the app that takes the tap is got from - Square's own listing in the shop of that phone */
+  function sqGet() {
+    var k = sqPhone();
+    var u = k === 'ios' ? 'https://apps.apple.com/app/id335393788'
+          : (k === 'android' ? 'https://play.google.com/store/apps/details?id=com.squareup' : '');
+    return u ? '<a class="lnk" id="g_sqget" target="_blank" rel="noopener" href="' + u + '">Get the Square app</a>.' : '';
+  }
   function tapOff(v) {
     try {
       if (v === true) localStorage.setItem('aio2.notap', '1');
@@ -2482,7 +2608,7 @@
     clearTimeout(chgTapT);
     chgTapT = setTimeout(function () {
       if (CHG && CHG.tapRef === ref && !CHG.tapLeft && CHG.step === 'review' && VIEW.name === 'charge' && !document.hidden) chgShow();
-    }, TAP_WAIT + 150);
+    }, tapWait() + 150);
     location.href = url;
   }
   /* Back from the Square app. It may have brought him back in a fresh page,
@@ -2675,14 +2801,14 @@
   function chgLinkPaid(r) {
     var L = CHG.link || {};
     function go() {
-      pendDrop(L.id); WORK.rows = null; WORK.links = null;
+      pendDrop(L.id); WORK.rows = SIGNED.rows = null; WORK.links = null;
       var extra = r && Number(r.tip) > chgTip() ? r2(r.tip) : 0;
       if (extra) { CHG.tip = extra; CHG.tipOther = true; }
       chgPaid({ amount: r && Number(r.total) > 0 ? r2(r.total) : 0 });
     }
     API.payLinkDone(L.id, true).then(function (ok) {
       if (ok === false) {
-        pendDrop(L.id); WORK.rows = null; WORK.links = null;
+        pendDrop(L.id); WORK.rows = SIGNED.rows = null; WORK.links = null;
         CHG = null; WORK.open = null; WORK.filter = 'open'; state.tab = 'estimates';
         alert('This payment was already recorded from another phone.');
         chgHome(); return;
@@ -2696,7 +2822,7 @@
     if (!confirm('Cancel this payment link? He will not be able to pay with it.')) return;
     API.squareVoid(L.id).catch(function () {});
     API.payLinkDone(L.id, false).catch(function () {});
-    pendDrop(L.id); WORK.rows = null; WORK.links = null;
+    pendDrop(L.id); WORK.rows = SIGNED.rows = null; WORK.links = null;
     CHG.link = null; CHG.step = 'review'; CHG.msg = 'The link is cancelled. Nothing was taken.';
     chgShow();
   }
@@ -2782,7 +2908,7 @@
     keepSave();
     API.saveClosing(o).then(function () {
       mine.saving = false; mine.saved = true; mine.held = !last; mine.heldPut = null;
-      WORK.rows = null; WORK.open = null;
+      WORK.rows = SIGNED.rows = null; WORK.open = null;
       if (docId && !mine.docDone) {
         mine.docDone = true;
         API.docState(docId, full ? 'closed' : 'booked').catch(function () {});
@@ -2813,7 +2939,7 @@
       try { chgRead(); } catch (e) {}
       o = chgPayload(); c.held = false;
     } else if (c.heldPut) { o = c.heldPut; c.heldPut = null; }
-    if (o) API.saveClosing(o).then(function () { WORK.rows = null; WORK.open = null; }).catch(function () {});
+    if (o) API.saveClosing(o).then(function () { WORK.rows = SIGNED.rows = null; WORK.open = null; }).catch(function () {});
   }
 
   /* nothing collected, or cancelled: a closing with no money in it */
@@ -2824,7 +2950,7 @@
     if (CHG.person) o.person_id = CHG.person;
     CHG.busy = true; chgShow();
     API.saveClosing(o).then(function () {
-      WORK.rows = null; WORK.open = null; CHG = null;
+      WORK.rows = SIGNED.rows = null; WORK.open = null; CHG = null;
       PAY.off = 0; state.tab = 'pay'; chgHome();
     }).catch(function (e) { CHG.busy = false; CHG.msg = e.message; chgShow(); });
   }
@@ -2882,7 +3008,7 @@
     if (ed.pay_rate != null && ed.pay_rate !== '') o.pay_rate = ed.pay_rate;
     CHG.busy = true; chgShow();
     API.saveClosing(o).then(function () {
-      WORK.rows = null; WORK.open = null; CHG = null;
+      WORK.rows = SIGNED.rows = null; WORK.open = null; CHG = null;
       WORK.filter = 'open'; state.tab = 'estimates'; chgHome();
     }).catch(function (e) { CHG.busy = false; CHG.msg = (e && e.message) || 'It did not save.'; chgShow(); });
   }
@@ -3261,7 +3387,7 @@
     ivrSend(R.share, R.pl, R.number, to, function (ok, err, pdf, est) {
       R.sending = false; R.sent = !!ok; R.to = ok ? to : ''; R.pdf = !!(ok && pdf); R.est = !!(ok && est);
       R.err = ok ? '' : (err || 'the mailer did not answer');
-      if (ok && R.id) { API.docSent(R.id).catch(function () {}); WORK.rows = null; }
+      if (ok && R.id) { API.docSent(R.id).catch(function () {}); WORK.rows = SIGNED.rows = null; }
       chgRepaint(mine);
     });
   }
@@ -3306,7 +3432,7 @@
         pcu.email = mine.email || ''; pcu.phone = mine.phone || '';
         API.saveDoc({ id: mine.rcpt.id, kind: 'receipt', title: mine.cust || '', payload: mine.rcpt.pl })
           .catch(function () {})                 /* the email still goes; the paper keeps what it had */
-          .then(function () { WORK.rows = null; chgRcptMail(mine); chgRepaint(mine); });
+          .then(function () { WORK.rows = SIGNED.rows = null; chgRcptMail(mine); chgRepaint(mine); });
         return;
       }
       chgRcptMail(mine);
@@ -3335,7 +3461,7 @@
         mine.rcptBusy = false;
         mine.rcpt = { id: r.id, share: r.share_id, number: r.number || (mine.inv && mine.inv.number) || '',
                       pl: pl, sent: false, sending: false, err: '', to: '' };
-        WORK.rows = null;
+        WORK.rows = SIGNED.rows = null;
         chgRcptMail(mine);
         chgRepaint(mine);
       }).catch(function (e) {
@@ -3440,11 +3566,122 @@
         '</div>';
     }
 
+    h += chgPhotoCard();
+
     h += '<div class="actions">' +
       '<button class="btn primary" data-act="chg-finish"' + (CHG.saving ? ' disabled' : '') + '>' + (full ? 'Save and finish' : 'Done') + '</button>' +
       (!full && CHG.saved ? '<button class="btn" data-act="chg-rest">Take the rest now</button>' : '') +
       '</div>';
     show(h);
+    chgPhotoLoad();
+  }
+
+  /* ----- photos of the job: before and after -----
+     Not a must. He adds what he has on the screen that follows the money,
+     and each one goes to the office the moment it is chosen - shrunk first,
+     a phone's photo is several megabytes. The closing itself remembers only
+     a small picture of each, so the page stays light and can be put back. */
+  var PH_MAX = 16;
+  function chgPhotoId() { return CHG ? ((CHG.edit && CHG.edit.id) || CHG.newId || '') : ''; }
+  function chgPhotoCard() {
+    if (!CHG || !CHG.saved) return '';
+    return '<div class="hd">Photos of the job</div><div class="card" id="g_ph">' + chgPhotoIn() + '</div>';
+  }
+  function chgPhotoIn() {
+    var L = CHG.photos || [];
+    var h = '<div class="s">Not a must. Add what you have &mdash; before, after, or both.</div>';
+    ['before', 'after'].forEach(function (k) {
+      var mine = L.filter(function (p) { return p.kind === k; });
+      h += '<div class="phrow"><div class="phk">' + (k === 'before' ? 'Before' : 'After') + (mine.length ? ' &middot; ' + mine.length : '') + '</div><div class="phs">';
+      mine.forEach(function (p) {
+        h += '<span class="ph1"><img src="' + esc(p.thumb) + '" alt="">' +
+             '<button class="phx" data-act="chg-ph-del" data-id="' + esc(p.id) + '" aria-label="Take this photo off">&times;</button></span>';
+      });
+      h += '<label class="phadd">+ Add<input type="file" accept="image/*" multiple data-ph="' + k + '" hidden></label></div></div>';
+    });
+    if (CHG.phBusy) h += '<div class="s" id="g_phbusy" style="margin-top:10px">Sending ' + CHG.phBusy + (CHG.phBusy === 1 ? ' photo' : ' photos') + '&hellip;</div>';
+    if (CHG.phErr) h += '<div class="chg-msg" id="g_pherr">' + esc(CHG.phErr) + '</div>';
+    return h;
+  }
+  function chgPhotoPaint() {
+    var b = document.getElementById('g_ph');
+    if (b && CHG) b.innerHTML = chgPhotoIn();
+    keepSave();
+  }
+  /* a photo made small: `max` on its long side, as a JPEG */
+  function photoShrink(img, max, q) {
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    if (w >= h && w > max) { h = Math.round(h * max / w); w = max; }
+    else if (h > w && h > max) { w = Math.round(w * max / h); h = max; }
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(img, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', q);
+  }
+  function chgPhotoPick(input) {
+    var kind = input.getAttribute('data-ph'), files = [].slice.call(input.files || []), mine = CHG, id = chgPhotoId();
+    input.value = '';
+    if (!mine || !id || !files.length || (kind !== 'before' && kind !== 'after')) return;
+    try { chgRead(); } catch (e) {}                    /* what he had typed stays typed */
+    mine.photos = mine.photos || [];
+    var room = PH_MAX - mine.photos.length - (mine.phBusy || 0);
+    mine.phErr = files.length > room ? 'A closing holds ' + PH_MAX + ' photos. The rest were left out.' : '';
+    files = files.slice(0, Math.max(0, room));
+    mine.phBusy = (mine.phBusy || 0) + files.length;
+    chgPhotoPaint();
+    files.forEach(function (f) {
+      var img = new Image(), url = URL.createObjectURL(f);
+      function done(err) {
+        URL.revokeObjectURL(url);
+        mine.phBusy = Math.max(0, (mine.phBusy || 1) - 1);
+        if (err) mine.phErr = err;
+        if (CHG === mine) chgPhotoPaint();
+      }
+      img.onload = function () {
+        var big, small;
+        try { big = photoShrink(img, 1280, 0.72); small = photoShrink(img, 220, 0.6); }
+        catch (e) { done('That photo could not be read.'); return; }
+        API.closingPhotoPut(id, kind, big).then(function (r) {
+          mine.photos.push({ id: (r && r.id) || '', kind: kind, thumb: small });
+          done('');
+        }).catch(function (e) { done('A photo was not saved: ' + ((e && e.message) || 'no answer') + '. Add it again.'); });
+      };
+      img.onerror = function () { done('That file is not a photo.'); };
+      img.src = url;
+    });
+  }
+  function chgPhotoDel(id) {
+    var mine = CHG;
+    if (!mine || !id) return;
+    API.closingPhotoDel(id).then(function () {
+      mine.photos = (mine.photos || []).filter(function (p) { return p.id !== id; });
+      mine.phErr = '';
+      if (CHG === mine) chgPhotoPaint();
+    }).catch(function (e) {
+      mine.phErr = 'It was not taken off: ' + ((e && e.message) || 'no answer') + '.';
+      if (CHG === mine) chgPhotoPaint();
+    });
+  }
+  /* An open job finished today may have photos from the day of its deposit: they are shown, once. */
+  function chgPhotoLoad() {
+    var mine = CHG, id = chgPhotoId();
+    if (!mine || !mine.saved || !mine.edit || mine.phLoaded || !id) return;
+    mine.phLoaded = true;
+    API.closingPhotos(id).then(function (rows) {
+      var have = {};
+      (mine.photos || []).forEach(function (p) { have[p.id] = true; });
+      (rows || []).filter(function (p) { return p && p.id && !have[p.id] && /^data:image\//.test(String(p.data || '')); }).forEach(function (p) {
+        var img = new Image();
+        img.onload = function () {
+          var small = '';
+          try { small = photoShrink(img, 220, 0.6); } catch (e) { return; }
+          mine.photos = mine.photos || [];
+          if (mine.photos.some(function (x) { return x.id === p.id; })) return;
+          mine.photos.push({ id: p.id, kind: p.kind === 'before' ? 'before' : 'after', thumb: small });
+          if (CHG === mine) chgPhotoPaint();
+        };
+        img.src = p.data;
+      });
+    }).catch(function () { mine.phLoaded = false; });
   }
 
   /* A deposit just taken, and he pays the rest on the spot: the open job is
@@ -3462,6 +3699,7 @@
                 inv: (R && R.id) ? { id: R.id, share: R.share, number: R.number, pl: R.pl } : null,
                 scopeAsked: !!((R && R.id) || was.scope) });
     if (was.held && CHG && CHG !== was) CHG.heldPut = o;
+    if (was.photos && was.photos.length && CHG && CHG !== was) { CHG.photos = was.photos; CHG.phLoaded = true; }
   }
 
   /* ---------- Square: the card page, opened over this one ----------
@@ -3696,6 +3934,8 @@
         '<div class="tl-meta">' + esc(unpaid ? 'Invoice' : (KIND_NAME[d.kind] || d.kind || '')) +
           (d.number ? ' · ' + esc(d.number) : '') +
           (d.by ? ' · ' + esc(d.by) : '') + '</div>' +
+        (d.signed_at ? '<div class="tl-meta sgn">Signed ' + esc(workDate(d.signed_at)) +
+          (d.signer ? ' by ' + esc(d.signer) : '') + '</div>' : '') +
       '</div>' +
       '<div class="estright">' +
         (money ? '<div class="estsum">' + money + '</div>' : '') +
@@ -3745,6 +3985,9 @@
       '" data-act="wk-filter" data-k="all">All ' + rows.length + '</button>' +
       '<button class="chip' + (WORK.filter === 'open' ? ' on' : '') +
       '" data-act="wk-filter" data-k="open">Open jobs ' + (open ? open.length + waiting : '\u2026') + '</button>';
+    /* third in the row, so it is on the screen without sliding the chips along */
+    html += '<button class="chip' + (WORK.filter === 'signed' ? ' on' : '') + '" data-act="wk-filter" data-k="signed">Signed ' +
+      rows.filter(function (d) { return !!d.signed_at; }).length + '</button>';
     groups.forEach(function (x) {
       html += '<button class="chip' + (WORK.filter === x.g.key ? ' on' : '') +
         '" data-act="wk-filter" data-k="' + x.g.key + '">' +
@@ -3793,25 +4036,27 @@
 
     /* Everything else by the day it was written, the newest day first, with
        that day's estimates and inspections under it. */
-    var list = [];
+    /* "Signed" is every paper a customer signed, whatever kind it is, by the day he signed it. */
+    var list = [], bySig = WORK.filter === 'signed';
+    var when = function (d) { return bySig ? d.signed_at : d.at; };
     groups.forEach(function (x) {
-      if (WORK.filter !== 'all' && WORK.filter !== x.g.key) return;
-      list = list.concat(x.list);
+      if (WORK.filter !== 'all' && !bySig && WORK.filter !== x.g.key) return;
+      list = list.concat(bySig ? x.list.filter(function (d) { return !!d.signed_at; }) : x.list);
     });
     var byDay = {}, days = [];
     list.forEach(function (d) {
-      var k = workDay(d.at);
+      var k = workDay(when(d));
       if (!byDay[k]) { byDay[k] = []; days.push(k); }
       byDay[k].push(d);
     });
     days.sort(function (a, b) { return a < b ? 1 : (a > b ? -1 : 0); });
     days.forEach(function (k) {
-      var set = byDay[k].sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); });
+      var set = byDay[k].sort(function (a, b) { return String(when(b) || '').localeCompare(String(when(a) || '')); });
       html += '<div class="hd">' + esc(dayTitle(k)) + (set.length > 1 ? ' \u00b7 ' + set.length : '') + '</div>';
       set.forEach(function (d) { html += workRow(d); });
     });
 
-    if (!list.length) html += '<div class="empty">' + (n ? 'Nothing matches that.' : 'Nothing here yet.') + '</div>';
+    if (!list.length) html += '<div class="empty">' + (n ? 'Nothing matches that.' : (bySig ? 'No customer has signed a paper yet.' : 'Nothing here yet.')) + '</div>';
     show(html);
   }
 
@@ -3886,9 +4131,11 @@
     if (typeof q === 'string') WORK.q = q;
     if (WORK.rows) { workDraw(); workAgain(); return; }
     loading('your work');
-    API.work().then(function (rows) {
+    /* his day screen read these same papers a moment ago: that copy is used, and nothing is asked twice */
+    var kept = signedKept(), keptAt = SIGNED.at;
+    (kept ? Promise.resolve(kept) : API.work()).then(function (rows) {
       WORK.rows = rows || [];
-      WORK.at = Date.now();
+      WORK.at = kept ? keptAt : Date.now();
       workDraw();
       /* the open jobs come in beside the papers, and never hold them up */
       WORK.open = null;
@@ -4119,7 +4366,7 @@
         estDraft = { id: r.id, share_id: r.share_id, number: r.number, title: d.title,
                      customer: d.customer, found: d.found, notes: d.notes,
                      tax: d.tax, tidy: !!d.tidy, options: d.options };
-        WORK.rows = null;
+        WORK.rows = SIGNED.rows = null;
         if (then) then(estDraft); else estimateForm(estDraft);
       })
       .catch(function (e) {
@@ -4967,7 +5214,7 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Sent ✓'; }
       if (note) note.innerHTML = '<span class="ainote">Sent to ' + esc(to) + ', with the PDF attached.</span>';
       if (d.id) API.docSent(d.id).catch(function () {});
-      WORK.rows = null;
+      WORK.rows = SIGNED.rows = null;
     }).catch(function (e2) {
       fail('Not sent: ' + ((e2 && e2.message) || e2));
     });
@@ -5032,7 +5279,7 @@
       if (btn) { btn.disabled = true; btn.textContent = 'Sent ✓'; }
       if (note) note.innerHTML = '<span class="ainote">Sent to ' + esc(to) + '.</span>';
       if (d.id) API.docSent(d.id).catch(function () {});
-      WORK.rows = null;
+      WORK.rows = SIGNED.rows = null;
     }).catch(function (e2) {
       fail('Not sent: ' + ((e2 && e2.message) || e2));
     });
@@ -6011,22 +6258,51 @@
       '</div></div>';
   }
 
-  /* One job, opened from the board: when, who, and what. Nothing else
-     belongs on this screen. */
-  function jobSheet(id) {
+  /* One job, opened from the board: when, who, and what - and the two ways it
+     leaves the board when the customer changes his mind. He cancelled: it
+     comes off the day and off the calendar, and can be put back. He does not
+     know yet when he can: it goes on the call-back list with no day, and
+     giving it a day there books it again. A new day or new hours is neither
+     of those - that is changed right here and saved. */
+  var OFF = { rows: {}, flash: '' };
+  function flashHtml() {
+    var f = OFF.flash; OFF.flash = '';
+    return f ? '<div class="card good-note" id="flash"><div class="s">' + esc(f) + '</div></div>' : '';
+  }
+  function offWas(j) {
+    var d = j.was_day ? pretty(String(j.was_day).slice(0, 10)) : '';
+    var t = String(j.was_from || '').slice(0, 5), t2 = String(j.was_to || '').slice(0, 5);
+    return [d, t ? t + (t2 ? '–' + t2 : '') : '', j.who || ''].filter(Boolean).join(' · ');
+  }
+  function jobOffButtons(waits) {
+    return '<div class="hd">' + (waits ? 'He is not coming back?' : 'Not happening as booked?') + '</div>' +
+      '<button class="btn" data-act="job-off" data-k="cancelled">The customer cancelled</button>' +
+      (waits ? '' : '<button class="btn" data-act="job-off" data-k="callback" style="margin-top:10px">' +
+        'He does not know when · call him back</button>');
+  }
+
+  function jobSheet(id, row, ask) {
     loading('the job');
-    Promise.all([API.jobs(addDays(today(), -400), addDays(today(), 400)), API.crew().catch(function () { return []; })])
+    Promise.all([row ? Promise.resolve([row]) : API.jobs(addDays(today(), -400), addDays(today(), 400)),
+                 API.crew().catch(function () { return []; })])
       .then(function (r) {
         var j = (r[0] || []).filter(function (x) { return String(x.id) === String(id); })[0];
         if (!j) { show('<div class="empty">That job is gone.</div>'); return; }
         state.job = remember(j);
+        state.jobOff = null;
         titleEl.textContent = j.customer_name || 'Job';
+        var waits = j.kind === 'callback';        /* it came from the call-back list: it has no day */
+        var was = waits ? offWas(j) : '';
         var crew = r[1] || [];
         var opts = '<option value="">Nobody yet</option>' + crew.map(function (p) {
           return '<option value="' + esc(p.id) + '"' +
             (String(p.id) === String(j.assigned_to) ? ' selected' : '') + '>' + esc(p.name) + '</option>';
         }).join('');
-        show('<div class="card">' +
+        show((waits ? '<div class="card warn-note" id="jm_waits"><b>On the call-back list</b>' +
+              '<div class="s" style="margin-top:4px">' + (was ? 'Was booked for ' + esc(was) + '. ' : '') +
+              (j.note ? esc(j.note) + ' ' : '') + '</div>' +
+              '<div class="s" style="margin-top:4px">Give it a day and press Book it.</div></div>' : '') +
+          '<div class="card">' +
             '<div class="t">' + esc(j.customer_name || '') + '</div>' +
             '<div class="s">' + esc(j.address || '') + '</div>' +
             (j.customer_phone ? '<div class="tl-act">' +
@@ -6040,28 +6316,113 @@
             '<label class="f"><span>Who has it</span><select id="jm_who">' + opts + '</select></label>' +
             '<label class="f"><span>Day</span><input id="jm_day" type="date" value="' + esc(j.scheduled_day || '') + '"></label>' +
             '<div class="btns2">' +
-              '<label class="f" style="margin:0"><span>From</span><input id="jm_from" type="time" value="' + esc(String(j.window_from || '').slice(0, 5)) + '"></label>' +
-              '<label class="f" style="margin:0"><span>To</span><input id="jm_to" type="time" value="' + esc(String(j.window_to || '').slice(0, 5)) + '"></label>' +
+              '<label class="f" style="margin:0"><span>From</span><input id="jm_from" type="time" value="' + esc(String(j.window_from || j.was_from || '').slice(0, 5)) + '"></label>' +
+              '<label class="f" style="margin:0"><span>To</span><input id="jm_to" type="time" value="' + esc(String(j.window_to || j.was_to || '').slice(0, 5)) + '"></label>' +
             '</div>' +
+            (waits ? '' : '<div class="ainote" id="jm_hint">A new day or new hours? Change them here and press Save.</div>') +
+            '<div class="ainote bad" id="jm_msg" hidden></div>' +
             '<label class="f"><span>Note</span><textarea id="jm_note" rows="3">' + esc(j.description || '') + '</textarea></label>' +
           '</div>' +
           '<div class="actions">' +
-            '<button class="btn primary" data-act="job-save">Save</button>' +
-            '<button class="btn ghost" data-act="alljobs">Back to the board</button>' +
+            '<button class="btn primary" data-act="job-save">' + (waits ? 'Book it' : 'Save') + '</button>' +
+          '</div>' +
+          '<div id="jm_off">' + jobOffButtons(waits) + '</div>' +
+          '<div class="actions">' +
+            (waits ? '<button class="btn ghost" data-act="go-calls">Back to the call-backs</button>'
+                   : '<button class="btn ghost" data-act="alljobs">Back to the board</button>') +
           '</div>');
+        if (ask) jobOffAsk(ask);
       }).catch(gate);
+  }
+
+  /* The question is asked once, on the screen, with what will happen written
+     out - and a place for a few words. */
+  function jobOffAsk(kind) {
+    var box = document.getElementById('jm_off'), j = state.job;
+    if (!box || !j) return;
+    state.jobOff = kind;
+    var who = j.who || j.tech_name || '';
+    var where = who ? esc(who) + '’s day' : 'the board';
+    box.innerHTML = kind === 'cancelled'
+      ? '<div class="card chg-bad" id="jm_ask"><b>Cancel this job?</b>' +
+          '<div class="s" style="margin-top:4px">It comes off ' + where + ' and off the calendar. ' +
+          'Nothing is deleted — it can be put back from Calls to return.</div>' +
+          '<label class="f"><span>Why · if he said</span><textarea id="jm_offnote" rows="2"></textarea></label>' +
+          '<div class="btns2" style="margin-top:14px"><button class="btn" data-act="job-off-no">Keep the job</button>' +
+          '<button class="btn primary" data-act="job-off-go">Cancel the job</button></div></div>'
+      : '<div class="card warn-note" id="jm_ask"><b>Send him to the call-back list?</b>' +
+          '<div class="s" style="margin-top:4px">The job comes off ' + where + ' and off the calendar, ' +
+          'and waits under Calls to return until he gives a new day.</div>' +
+          '<label class="f"><span>Note · when to call, what he said</span><textarea id="jm_offnote" rows="2"></textarea></label>' +
+          '<div class="btns2" style="margin-top:14px"><button class="btn" data-act="job-off-no">Keep the job</button>' +
+          '<button class="btn primary" data-act="job-off-go">Yes, send him</button></div></div>';
+    var el = document.getElementById('jm_ask');
+    if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'center' }); } catch (e) {} }
+  }
+  function jobOffNo() {
+    var box = document.getElementById('jm_off');
+    state.jobOff = null;
+    if (box) box.innerHTML = jobOffButtons(!!(state.job && state.job.kind === 'callback'));
+  }
+  function jobOffGo() {
+    var j = state.job, kind = state.jobOff, btn = document.querySelector('[data-act="job-off-go"]');
+    if (!j || !kind) return;
+    var note = (document.getElementById('jm_offnote') || {}).value || '';
+    var label = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    API.jobOff(j.id, kind, note).then(function () {
+      API.gcalJob(j.id);                          /* it comes off the calendar */
+      state.jobOff = null;
+      var name = j.customer_name || 'The job';
+      if (kind === 'callback') { OFF.flash = name + ' is on the call-back list.'; callsScreen(); return; }
+      OFF.flash = name + ' is cancelled. It can be put back from Calls to return.';
+      if (j.kind === 'callback') callsScreen(); else jobsScreen();
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+      alert(e.message);
+    });
+  }
+  /* cancelled by mistake: back where it was - on the board, on the day and the hours it had;
+     or on the call-back list, if that is where it was waiting when it was cancelled */
+  function offBack(id, act) {
+    var j = OFF.rows[String(id)] || {};
+    var label = act ? act.textContent : '';
+    if (act) { act.disabled = true; act.textContent = '…'; }
+    API.jobBack(id).then(function (r) {
+      var name = j.customer_name || 'The job', d = (r && r.day) || j.was_day;
+      if (r && r.callback) OFF.flash = name + ' is back on the call-back list.';
+      else {
+        API.gcalSync();
+        OFF.flash = name + ' is back on the board' + (d ? ', ' + pretty(String(d).slice(0, 10)) : '') + '.';
+      }
+      callsScreen();
+    }).catch(function (e) {
+      if (act) { act.disabled = false; act.textContent = label; }
+      alert(e.message);
+    });
   }
 
   function jobSave() {
     function v(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+    var j = state.job || {}, waits = j.kind === 'callback', day = v('jm_day');
+    if (waits && !day) {
+      var msg = document.getElementById('jm_msg'), de = document.getElementById('jm_day');
+      if (msg) { msg.hidden = false; msg.textContent = 'Pick the day first. Without a day he stays on the call-back list.'; }
+      if (de) de.focus();
+      return;
+    }
     var btn = document.querySelector('[data-act="job-save"]');
-    if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
-    API.moveJob(state.job.id, {
-      title: v('jm_title'), assigned_to: v('jm_who'), day: v('jm_day'),
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    API.moveJob(j.id, {
+      title: v('jm_title'), assigned_to: v('jm_who'), day: day,
       from: v('jm_from'), to: v('jm_to'), note: v('jm_note'), reviewed: true
-    }).then(function () { API.gcalSync(); jobsScreen(); })
+    }).then(function () {
+      API.gcalSync();
+      if (waits) OFF.flash = (j.customer_name || 'The job') + ' is booked again, ' + pretty(day) + '.';
+      jobsScreen();
+    })
       .catch(function (e) {
-        if (btn) { btn.disabled = false; btn.textContent = 'Save'; }
+        if (btn) { btn.disabled = false; btn.textContent = waits ? 'Book it' : 'Save'; }
         alert(e.message);
       });
   }
@@ -6259,7 +6620,7 @@
      What was loaded a moment ago belonged to somebody else, and one man's
      papers must never show up under another man's name. */
   function asFresh() {
-    WORK.rows = null; WORK.open = null; WORK.filter = 'all'; WORK.q = '';
+    WORK.rows = SIGNED.rows = null; WORK.open = null; WORK.filter = 'all'; WORK.q = '';
     PAY.off = 0;
     CHASE.rows = null;
     PH.src = null; PH.contacts = null; PH.threads = null; PH.thread = null; PH.card = null;
@@ -7065,6 +7426,12 @@
     }
     else if (a === 'go-chase') chaseScreen();
     else if (a === 'job-save') jobSave();
+    else if (a === 'job-off') jobOffAsk(act.getAttribute('data-k'));
+    else if (a === 'job-off-no') jobOffNo();
+    else if (a === 'job-off-go') jobOffGo();
+    else if (a === 'off-book') jobSheet(act.getAttribute('data-id'), OFF.rows[String(act.getAttribute('data-id'))]);
+    else if (a === 'off-cancel') jobSheet(act.getAttribute('data-id'), OFF.rows[String(act.getAttribute('data-id'))], 'cancelled');
+    else if (a === 'off-back') offBack(act.getAttribute('data-id'), act);
     else if (a === 'go-guide') guideScreen();
     else if (a === 'go-wa') waScreen();
     else if (a === 'wa-yes') waDecide(act, true);
@@ -7077,6 +7444,7 @@
     else if (a === 'wa-phone-save') waPhoneSave(act);
     else if (a === 'wa-auto-calls') waAutoCalls(act);
     else if (a === 'go-settings') settingsScreen();
+    else if (a === 'ph-view') photosScreen(act.getAttribute('data-id'));
     else if (a === 'go-colours') { SKIN_SAY = ''; coloursScreen(); }
     else if (a === 'skin-pick') skinPick(act.getAttribute('data-k'));
     else if (a === 'brand-save') brandSave();
@@ -7132,7 +7500,8 @@
     else if (a === 'ph-file') customerScreen(act.getAttribute('data-id'));
     else if (a === 'est-list') { state.tab = 'estimates'; render(); }
     else if (a === 'wk-filter') { WORK.filter = act.getAttribute('data-k'); workDraw(); }
-    else if (a === 'wk-reload') { WORK.rows = null; estimatesScreen(); }
+    else if (a === 'go-signed') { WORK.filter = 'open'; WORK.q = ''; state.tab = 'estimates'; render(); }
+    else if (a === 'wk-reload') { WORK.rows = SIGNED.rows = null; estimatesScreen(); }
     else if (a === 'est-new') { estFresh(); estDraft = estBlank(); estimateForm(estDraft); }
     else if (a === 'est-add-opt') {
       estDraft = estNormalise(estRead());
@@ -7197,7 +7566,7 @@
       var did = act.getAttribute('data-id'), dst = act.getAttribute('data-st');
       act.disabled = true;
       API.docState(did, dst).then(function () {
-        WORK.rows = null;
+        WORK.rows = SIGNED.rows = null;
         if (estDraft && estDraft.id === did) estDraft.status = dst;
         if (state.openDoc && state.openDoc.id === did) state.openDoc.status = dst;
         estOpen(did);
@@ -7241,7 +7610,7 @@
       }
       var sbody = (document.getElementById('e_msg') || {}).value || '';
       if (sdt && sdt.id) API.docSent(sdt.id).catch(function () {});
-      WORK.rows = null;
+      WORK.rows = SIGNED.rows = null;
       if (stm) stm.textContent = 'Your messages are opening with the text ready. Press send there.';
       location.href = 'sms:' + sph + '?&body=' + encodeURIComponent(sbody);
     }
@@ -7356,6 +7725,7 @@
         act.disabled = true; act.textContent = 'Saving\u2026'; chgSave(chgFinish, true);
       }
       else if (a === 'chg-rest') chgRest();
+      else if (a === 'chg-ph-del') chgPhotoDel(act.getAttribute('data-id'));
       else if (a === 'chg-rcpt') chgRcpt();
       else if (a === 'chg-text') {
         chgRead();
@@ -7377,7 +7747,7 @@
           CHG.byHand = true; chgLinkPaid(null);
         }
       }
-      else if (a === 'chg-leave') { CHG = null; WORK.rows = null; WORK.links = null; WORK.filter = 'open'; state.tab = 'estimates'; chgHome(); }
+      else if (a === 'chg-leave') { CHG = null; WORK.rows = SIGNED.rows = null; WORK.links = null; WORK.filter = 'open'; state.tab = 'estimates'; chgHome(); }
       else if (a === 'chg-drop') chgDrop();
     }
     else if (a === 'theme') {
@@ -7605,6 +7975,37 @@
              !/^(booked|closed|lost|dead|cancelled|signed-elsewhere)$/.test(String(d.status || ''));
     });
   }
+  /* The same list for his day screen. My Work keeps its own copy fresh; when it has none this reads the papers
+     once and keeps them a few seconds, so a screen drawn twice does not ask twice. Anything that changes a
+     paper on this phone, or a word from the office that something happened, throws the copy away. */
+  var SIGNED = { rows: null, at: 0, who: '' };
+  /* whose papers a copy is: one man's papers never show up under another man's name */
+  function signedWho() { return String(window.AS_PERSON || ''); }
+  function signedKept() {
+    return SIGNED.rows && SIGNED.who === signedWho() && Date.now() - SIGNED.at < 20000 ? SIGNED.rows : null;
+  }
+  function signedMine() {
+    if (WORK.rows) return Promise.resolve(openDocs(WORK.rows));
+    var kept = signedKept(), who = signedWho();
+    if (kept) return Promise.resolve(openDocs(kept));
+    return API.work().then(function (rows) {
+      if (signedWho() !== who) return [];           /* he stepped into somebody else's side while it was on its way */
+      SIGNED.rows = rows || []; SIGNED.at = Date.now(); SIGNED.who = who;
+      return openDocs(SIGNED.rows);
+    }).catch(function () { return []; });
+  }
+  function signedCard(won) {
+    var one = won.length === 1, d = won[0];
+    var names = won.slice(0, 3).map(function (x) { return x.customer || x.number || 'A customer'; }).join(', ') +
+                (won.length > 3 ? ' and ' + (won.length - 3) + ' more' : '');
+    return '<div class="card tap sg-go" data-act="go-signed"><div class="row"><div class="grow">' +
+      '<div class="t">' + (one ? esc(d.customer || 'A customer') + ' signed' : won.length + ' customers signed') + '</div>' +
+      '<div class="s">' + (one
+        ? esc([d.number, Number(d.total) > 0 ? estMoney(d.total) : '', 'signed ' + workDate(d.signed_at)].filter(Boolean).join(' \u00b7 ')) +
+          '. Nothing is paid on it yet. Tap to take the deposit.'
+        : esc(names) + '. Nothing is paid on them yet. Tap to see them.') + '</div></div>' +
+      '<span class="pill ok">signed</span></div></div>';
+  }
   function openDocRow(d) {
     return '<div class="card wrow" data-doc="' + esc(d.id) + '">' +
       '<div class="row"><div class="grow">' +
@@ -7752,7 +8153,7 @@
     PH.thread = null; PH.card = null; PH.compose = false;
     try {
       if (v.name === 'charge' && s.chg) {
-        CHG = s.chg; CHG.busy = false; CHG.rcptBusy = false;
+        CHG = s.chg; CHG.busy = false; CHG.rcptBusy = false; CHG.phBusy = 0;
         chgDayJobs();
         if (CHG.rcpt) CHG.rcpt.sending = false;
         /* the page died between the money and the writing down: write it down now */
@@ -7780,6 +8181,12 @@
     } catch (e) {}
     return false;
   }
+
+  /* a photo chosen for a closing: from the camera or out of the gallery */
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t && t.getAttribute && t.getAttribute('data-ph') && CHG && VIEW.name === 'charge') chgPhotoPick(t);
+  });
 
   /* The moment the phone backgrounds the page, write everything down. This is
      the last chance - the browser may never run our code again. */
@@ -7894,7 +8301,7 @@
       p = String(p || '');
       if (!PULSE.last) { PULSE.last = p; return; }
       if (p === PULSE.last) { workStale(); return; }
-      PULSE.last = p;
+      PULSE.last = p; SIGNED.rows = null;
       if (typing()) return;          /* his hands are on it - leave it alone */
       if (VIEW.name === 'wa') { waScreen(true); return; }
       if (VIEW.name === 'wagroups') return;
