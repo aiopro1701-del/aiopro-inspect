@@ -799,3 +799,11 @@ body.kb.in-thread .composer2{bottom:var(--kb,0px)}
 /* a paper a customer signed says so in the colour of a thing done; the note about the Square app has a link in it */
 .wrow .tl-meta.sgn{color:var(--green-ink);font-weight:600}
 .tapnote .lnk{padding:0;font-size:inherit;text-decoration:underline}
+
+/* ---- build 202612171700: an open job opens ---- */
+.ojrow{cursor:pointer}
+.ojrow:active{opacity:.85}
+.ojmore{margin-top:8px;font-size:14px;font-weight:600;color:var(--green)}
+.ojline{display:flex;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.ojline .estsum{white-space:nowrap}
+.btn.ojcancel{margin-top:10px;background:transparent;color:#b4342b;border-color:#e6b9b3}

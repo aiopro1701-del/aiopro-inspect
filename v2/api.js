@@ -112,6 +112,8 @@
     closingPhotoPut: function (id, kind, data) { return rpc('closing_photo_put', { p_key: deviceKey(), p_closing: id, p_kind: kind, p_data: data }); },
     closingPhotoDel: function (id) { return rpc('closing_photo_del', { p_key: deviceKey(), p_id: id }); },
     closingPhotos: function (id) { return rpc('closing_photos', { p_key: deviceKey(), p_closing: id }); },
+    /* an open job's papers: what was signed, by whom and when, the receipt of the deposit, the work, the phone */
+    closingPapers: function (id) { return rpc('closing_papers_for', { p_key: deviceKey(), p_closing: id }); },
     closingPhotoCounts: function (ids) { return rpc('closing_photo_counts', { p_key: deviceKey(), p_ids: ids || [] }); },
     /* the look the owner chose for every phone of the business */
     saveSkin: function (k) { return rpc('theme_put', { p_key: deviceKey(), p_skin: k }); },

@@ -1224,8 +1224,10 @@
         h += '<div class="hd">' + (k === 'before' ? 'Before' : 'After') + ' &middot; ' + L.length + '</div>';
         L.forEach(function (p) { h += '<div class="phbig"><img src="' + esc(p.data) + '" alt=""></div>'; });
       });
+      var fromJob = BACK.length && BACK[BACK.length - 1].view && BACK[BACK.length - 1].view.name === 'openjob';
       show((h || '<div class="empty">No photos on this job.</div>') +
-        '<div class="actions"><button class="btn ghost" data-act="go-pay">Back to the report</button></div>');
+        '<div class="actions">' + (fromJob ? '<button class="btn ghost" data-act="ph-back">Back to the job</button>'
+          : '<button class="btn ghost" data-act="go-pay">Back to the report</button>') + '</div>');
     }).catch(gate);
   }
 
@@ -3865,7 +3867,7 @@
     var total = Number(c.job_total) || 0, dep = Number(c.collected) || 0;
     var left = total > dep ? total - dep : 0;
     var by = WORK.names[c.tech_id] || '';
-    return '<div class="card wrow">' +
+    return '<div class="card wrow ojrow" data-oj="' + esc(c.id) + '">' +
       '<div class="row"><div class="grow">' +
         '<div class="t ellipsis">' + esc(c.customer || '(no name)') + '</div>' +
         '<div class="s ellipsis">' + esc(c.address || '') + '</div>' +
@@ -3879,11 +3881,135 @@
       '<div class="s" style="margin-top:8px">' +
         (total ? 'Job ' + estMoney(total) + ' \u00b7 ' : '') + estMoney(dep) + ' in so far</div>' +
       (c.note ? '<div class="s" style="margin-top:4px">' + esc(c.note) + '</div>' : '') +
+      '<div class="ojmore">Open the job \u00b7 papers, signature, photos \u203a</div>' +
       '<div class="wfoot wrap2"><button class="lnk" data-act="open-close" data-id="' + esc(c.id) +
         '">Take the rest \u00b7 close it</button>' +
         '<button class="lnk danger" data-act="open-cancel" data-id="' + esc(c.id) +
         '">The job was cancelled</button></div>' +
       '</div>';
+  }
+
+  /* An open job, opened. Who the customer is and how to call him; the papers tied to the job - the
+     estimate he signed, by whom and when, the inspection, the invoice & receipt of the deposit - each
+     with where it stands and the file itself; the work on it; its photos; and from here the rest is
+     taken, or the job is cancelled. The papers are the server's own reading of the job (the same the
+     WhatsApp bot sends with a closing); the owner and the office may open any job, a man only his. */
+  var OJ = { id: '', papers: null };
+  function ojFind(id) {
+    return (WORK.open || []).filter(function (x) { return x.id === id; })[0] || null;
+  }
+  function openJobScreen(id) {
+    mark('openjob', id);
+    if (state.tab !== 'estimates') { state.tab = 'estimates'; try { tabsPaint(); } catch (e) {} }
+    var c = ojFind(id);
+    titleEl.textContent = (c && c.customer) || 'Open job';
+    if (OJ.id !== id) OJ = { id: id, papers: null };
+    if (c && OJ.papers) { ojDraw(c, OJ.papers); return; }
+    loading('the job');
+    (c ? Promise.resolve(c) : API.closings().then(function (cl) {
+      WORK.open = cl || [];
+      return ojFind(id);
+    })).then(function (cc) {
+      if (VIEW.name !== 'openjob' || VIEW.arg !== id) return;
+      if (!cc) {
+        show('<div class="empty">This job is not on the open list any more.</div>' +
+             '<div class="actions"><button class="btn ghost" data-act="oj-back">Back</button></div>');
+        return;
+      }
+      titleEl.textContent = cc.customer || 'Open job';
+      return API.closingPapers(id).then(function (p) { return p || {}; }, function (e) {
+        return { err: (e && e.message) || 'they could not be read' };
+      }).then(function (p) {
+        if (VIEW.name !== 'openjob' || VIEW.arg !== id) return;
+        if (!p.err) OJ.papers = p;
+        ojDraw(cc, p);
+      });
+    }).catch(gate);
+  }
+  function ojWhen(s) {
+    if (!s) return '';
+    var d = new Date(s);
+    if (isNaN(d)) return '';
+    return workDate(s) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  function ojPaper(d) {
+    var kind = d.kind === 'receipt' ? 'Invoice & receipt' : (KIND_NAME[d.kind] || d.kind || 'Paper');
+    var signed = d.signed === true || d.signed === 'true' || !!d.signed_at;
+    var opened = Number(d.opened) || 0, sent = d.sent === true || d.sent === 'true' || !!d.sent_at;
+    var w = signed ? { cls: 'ok', txt: 'signed' }
+          : (opened ? { cls: 'ok', txt: 'opened \u00d7' + opened }
+          : (sent ? { cls: 'quiet', txt: 'sent' } : { cls: 'quiet', txt: 'not sent' }));
+    var lines = '';
+    if (signed) lines += '<div class="tl-meta sgn">Signed by ' + esc(String(d.signer || '').trim() || 'the customer') +
+      (d.signed_at ? ' \u00b7 ' + esc(ojWhen(d.signed_at)) : '') + '</div>';
+    else if (sent) lines += '<div class="tl-meta">Sent' + (d.sent_at ? ' ' + esc(ojWhen(d.sent_at)) : '') +
+      (opened ? ' \u00b7 opened' + (d.opened_at ? ' ' + esc(ojWhen(d.opened_at)) : '') : ' \u00b7 not opened yet') + '</div>';
+    if (d.kind === 'receipt') lines += '<div class="tl-meta">The receipt of the money taken on this job</div>';
+    var tap = d.kind === 'estimate' || d.kind === 'inspection';
+    var file = d.share ? workFile({ share_id: d.share, kind: d.kind }) : '';
+    return '<div class="card wrow"' + (tap ? ' data-doc="' + esc(d.id) + '"' : '') + '>' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t">' + esc(kind) + (d.number ? ' \u00b7 ' + esc(d.number) : '') + '</div>' +
+        (d.by ? '<div class="tl-meta">By ' + esc(d.by) + (d.at ? ' \u00b7 ' + esc(workDate(d.at)) : '') + '</div>' : '') +
+        lines +
+      '</div>' +
+      '<div class="estright">' +
+        (Number(d.total) > 0 ? '<div class="estsum">' + estMoney(d.total) + '</div>' : '') +
+        '<span class="pill ' + w.cls + '">' + w.txt + '</span>' +
+      '</div></div>' +
+      ((file || tap) ? '<div class="wfoot">' + file +
+        (tap ? '<button class="lnk" data-act="oj-doc" data-id="' + esc(d.id) + '"' + (file ? ' style="margin-left:18px"' : '') + '>' +
+               (signed && d.kind === 'estimate' ? 'What was signed' : 'See it') + '</button>' : '') + '</div>' : '') +
+      '</div>';
+  }
+  function ojDraw(c, p) {
+    var total = Number(c.job_total) || 0, dep = Number(c.collected) || 0;
+    var left = total > dep ? total - dep : 0;
+    var by = WORK.names[c.tech_id] || '';
+    var phone = String(p.phone || '').trim() ||
+      ((String(c.note || '').match(/\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/) || [])[0] || '');
+    var how = String(c.method || '').toLowerCase();
+    how = how === 'card' ? 'card' : (how === 'cash' || how === 'check' || how === 'zelle' ? how : '');
+    var h = '<div class="card">' +
+      '<div class="row"><div class="grow">' +
+        '<div class="t">' + esc(c.customer || '(no name)') + '</div>' +
+        '<div class="s">' + esc(c.address || '') + '</div>' +
+        '<div class="tl-meta">Deposit ' + esc(pretty(c.day)) + (by ? ' \u00b7 ' + esc(by) : '') + '</div>' +
+      '</div>' +
+      '<div class="estright">' +
+        (left ? '<div class="estsum">' + estMoney(left) + '</div><span class="pill warn">still to take</span>'
+              : '<span class="pill warn">open</span>') +
+      '</div></div>' +
+      '<div class="s" style="margin-top:8px">' + (total ? 'Job ' + estMoney(total) + ' \u00b7 ' : '') +
+        estMoney(dep) + ' in so far' + (how ? ' (' + how + ')' : '') + '</div>' +
+      (c.note ? '<div class="s" style="margin-top:4px">' + esc(c.note) + '</div>' : '') +
+      (phone ? '<div class="wfoot"><a class="lnk" href="tel:' + esc(tel(phone)) + '" data-name="' + esc(c.customer || '') + '">Call ' + esc(phone) + '</a></div>' : '') +
+      '</div>';
+    var L = Array.isArray(p.papers) ? p.papers : [];
+    h += '<div class="hd">Papers</div>';
+    if (p.err) h += '<div class="card"><div class="s">The papers could not be read just now (' + esc(p.err) + ').</div>' +
+      '<div class="wfoot"><button class="lnk" data-act="oj-again">Try again</button></div></div>';
+    else if (!L.length) h += '<div class="card"><div class="s">No paper of the app is tied to this job: no estimate was signed in the app ' +
+      'and no receipt was written for it. It was put in by hand, or from the WhatsApp group.</div></div>';
+    L.forEach(function (d) { h += ojPaper(d); });
+    var W = (Array.isArray(p.lines) ? p.lines : []).filter(function (x) { return x && String(x.title || '').trim(); });
+    if (W.length) {
+      h += '<div class="hd">The work</div><div class="card">';
+      W.forEach(function (x, i) {
+        h += '<div class="row ojline"' + (i ? '' : ' style="border-top:0;padding-top:0"') + '><div class="grow">' + esc(x.title) + '</div>' +
+          (Number(x.price) ? '<div class="estsum">' + estMoney(x.price) + '</div>' : '') + '</div>';
+      });
+      h += '</div>';
+    }
+    if (Number(p.photos) > 0) {
+      h += '<div class="hd">Photos</div><div class="card"><button class="lnk" data-act="ph-view" data-id="' + esc(c.id) + '">' +
+        'Photos \u00b7 ' + Number(p.photos) + '</button></div>';
+    }
+    h += '<div class="actions">' +
+      '<button class="btn primary" data-act="open-close" data-id="' + esc(c.id) + '">Take the rest \u00b7 close it</button>' +
+      '<button class="btn ojcancel" data-act="open-cancel" data-id="' + esc(c.id) + '">The job was cancelled</button>' +
+      '</div>';
+    show(h);
   }
 
   function workDate(s) {
@@ -7307,6 +7433,11 @@
     var jb = ev.target.closest && ev.target.closest('.boardc[data-job]');
     if (jb && isOffice()) { jobSheet(jb.getAttribute('data-job')); return; }
 
+    var oj = ev.target.closest && ev.target.closest('[data-oj]');
+    if (oj && !ev.target.closest('[data-act]') && !ev.target.closest('a[href]')) {
+      openJobScreen(oj.getAttribute('data-oj')); return;
+    }
+
     var doc = ev.target.closest && ev.target.closest('[data-doc]');
     if (doc && !ev.target.closest('[data-act]') && !ev.target.closest('a[href]')) {
       estOpen(doc.getAttribute('data-doc')); return;
@@ -7645,6 +7776,9 @@
         else depositFrom({ id: dpid });
       }
     }
+    else if (a === 'oj-doc') estOpen(act.getAttribute('data-id'));
+    else if (a === 'oj-again') { OJ.papers = null; openJobScreen(VIEW.arg); }
+    else if (a === 'oj-back' || a === 'ph-back') goBack();
     else if (a === 'open-close') {
       var ocid = act.getAttribute('data-id');
       var ocr = (WORK.open || []).filter(function (x) { return x.id === ocid; })[0];
@@ -8175,6 +8309,7 @@
       if (v.name === 'estform' && estDraft) { estimateForm(estDraft); return true; }
       if (v.name === 'newwork') { newWork(); return true; }
       if (v.name === 'doc' && v.arg) { estOpen(v.arg); return true; }
+      if (v.name === 'openjob' && v.arg) { state.tab = 'estimates'; openJobScreen(v.arg); return true; }
       if (v.name === 'book') { bookForm(); return true; }
       if (v.name === 'wa') { state.tab = 'more'; waScreen(); return true; }
       if (v.name === 'wagroups') { state.tab = 'more'; waGroupsScreen(); return true; }
